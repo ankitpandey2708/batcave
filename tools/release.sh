@@ -38,8 +38,10 @@ SRC=$B/src; mkdir -p "$SRC"
 if [ -z "$TEST" ]; then COMMIT=$(git rev-parse HEAD); git archive "$COMMIT" | tar -x -C "$SRC"
 else COMMIT=test; cp -R gateway cli setup skill addon tools LICENSE "$SRC/"; fi
 mkdir -p "$B/pkg/gateway" "$B/pkg/cli" "$B/pkg/setup" "$B/pkg/skill"
-swiftc -O "$SRC/gateway/batcavekey.swift" -o "$B/pkg/gateway/batcavekey"
-swiftc -O "$SRC/cli/chrome-setup.swift" -o "$B/pkg/cli/chrome-setup"
+# Built for Apple silicon whatever Mac builds it (GitHub's Intel Macs are the ones free): Batcave needs Apple silicon.
+MAC_TARGET=arm64-apple-macos26.0
+swiftc -O -target "$MAC_TARGET" "$SRC/gateway/batcavekey.swift" -o "$B/pkg/gateway/batcavekey"
+swiftc -O -target "$MAC_TARGET" "$SRC/cli/chrome-setup.swift" -o "$B/pkg/cli/chrome-setup"
 cp "$SRC"/gateway/*.mjs "$B/pkg/gateway/"; cp "$SRC"/cli/*.mjs "$B/pkg/cli/"
 cp "$SRC/setup/apply.sh" "$SRC/setup/batcave-root.sh" "$SRC"/setup/*.mjs "$B/pkg/setup/"; cp "$SRC/skill/SKILL.md" "$B/pkg/skill/"
 cp -R "$SRC/setup/win" "$B/pkg/setup/win"   # Windows: the service host, compiled at install by Windows' own C# compiler
@@ -49,6 +51,11 @@ sed -i '' "s/\"version\": \"[0-9.]*\"/\"version\": \"$V\"/" "$B/pkg/addon/manife
 [ -n "$TEST" ] && [ -n "$BROKEN" ] && echo "throw new Error('broken on purpose (test release)');" >> "$B/pkg/gateway/server.mjs"
 printf '%s\n' "$V" > "$B/pkg/VERSION"
 T=batcave-$V.tar.gz
+# The seal Apple silicon wants before it runs a program (made here, as Bruce's helper is), then checked: Apple silicon only, sealed.
+for h in gateway/batcavekey cli/chrome-setup; do
+  codesign --force --sign - "$B/pkg/$h" || fail "could not seal $h"
+  [ "$(lipo -archs "$B/pkg/$h")" = arm64 ] && codesign --verify "$B/pkg/$h" || fail "$h is not a sealed Apple silicon program"
+done
 COPYFILE_DISABLE=1 tar --no-mac-metadata --uid 0 --gid 0 -czf "$B/$T" -C "$B/pkg" gateway cli setup skill addon LICENSE VERSION
 SHA=$(shasum -a 256 "$B/$T" | awk '{print $1}')
 [[ "${NODE_SIZE:-0}" =~ ^[0-9]+$ ]] || fail "NODE_SIZE in tools/node.pin is not a number"
