@@ -11,11 +11,8 @@ import { totp } from './totp.mjs';
 
 // On Windows the same commands are gateway/batcavekey-win.mjs (TPM + DPAPI in place of the Secure Enclave), run with this node.
 const HERE = dirname(fileURLToPath(import.meta.url)), WIN = process.platform === 'win32';
-// Tests on a Mac with no Secure Enclave (GitHub's Intel Macs): BATCAVEKEY_SOFTWARE=1 takes the same software stand-in the
-// Windows tests use. A batcave made so says "tests only" in its label, and neither key opens the other's.
-const SOFT = !WIN && process.env.BATCAVEKEY_SOFTWARE === '1';
-const BIN = WIN || SOFT ? process.execPath : join(HERE, 'batcavekey');
-const PRE = WIN || SOFT ? [join(HERE, 'batcavekey-win.mjs')] : [];
+const BIN = WIN ? process.execPath : join(HERE, 'batcavekey');
+const PRE = WIN ? [join(HERE, 'batcavekey-win.mjs')] : [];
 // An authenticator key is sealed under a name no saved site can have: a site is a URL origin, which has no spaces.
 const KEYNAME = origin => 'totp ' + origin;
 // A document's files and its number are sealed the same way, under names no site can have ("doc <id>", "file 0").

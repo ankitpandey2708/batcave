@@ -65,11 +65,9 @@ if (MAC) {   // build as tools/test.sh does; a build that fails is a failure, no
   // A Mac without a Secure Enclave (a virtual Mac, as GitHub's are) can't make the batcave's keys.
   mkdirSync(join(T, 'probe'));
   const probe = spawnSync(join(ROOT, 'gateway/batcavekey'), ['init', join(T, 'probe')], { encoding: 'utf8' });
-  have.enclave = probe.status === 0 || !/no Secure Enclave/.test(probe.stderr) ? true : 'this Mac has no Secure Enclave (a virtual Intel Mac): the Mac\'s key helper needs one';
-  // Without one, the rest still runs, with the software stand-in key the Windows tests use (gateway/store.mjs).
-  // REQUIRE_ENCLAVE (the Apple-silicon workflow): the point there is the real key, so none is a failure, not a skip.
-  if (have.enclave !== true && process.env.REQUIRE_ENCLAVE) { console.error(have.enclave); process.exit(1); }
-  have.key = true; if (have.enclave !== true) process.env.BATCAVEKEY_SOFTWARE = '1';
+  have.enclave = have.key = probe.status === 0 || !/no Secure Enclave/.test(probe.stderr) ? true : 'this Mac has no Secure Enclave (a virtual Mac): the batcave\'s keys live there';
+  // REQUIRE_ENCLAVE (apple-silicon.yml): a Mac with none fails the job instead of skipping every suite.
+  if (have.key !== true && process.env.REQUIRE_ENCLAVE) { console.error(have.key); process.exit(1); }
   rmSync(join(T, 'probe'), { recursive: true, force: true });
 } else if (WIN) have.key = have.enclave = true;
 else have.key = 'Batcave runs on a Mac or Windows';
@@ -92,9 +90,6 @@ const mine = s => SUITES.indexOf(s) % shardN === shardI - 1;
 const why = s => {
   if (!mine(s)) return 'not asked for';
   if (s.same && process.env.OS_SPECIFIC && !only.length) return 'not asked for';
-  // NO_BROWSER=1 (GitHub's Intel Mac): no suite that drives Chrome. That machine is slow enough that Chrome misses the
-  // times a sign-in allows, so a failure there would not mean Batcave is broken. Windows and the Apple-silicon job run them.
-  if (process.env.NO_BROWSER && (s.needs || []).includes('chrome') && !only.length) return 'not asked for';
   if (only.length && !only.some(o => s.name === o || s.name.startsWith(o + '-') || s.file === o || s.file === o + '.mjs')) return 'not asked for';
   if (s.never) return s.never;
   if (s.mac && !MAC) return 'Mac only: ' + s.mac;
@@ -136,7 +131,7 @@ async function run(s) {
   return r;
 }
 
-console.log(`Batcave tests on ${MAC ? 'a Mac' : WIN ? 'Windows' : process.platform}, Node ${process.version}, ${AT_ONCE} at a time${MAC && env0.BATCAVEKEY_SOFTWARE ? ', software stand-in key (no Secure Enclave here)' : ''}${WIN ? (env0.BATCAVEKEY_SOFTWARE ? ', software key (BATCAVEKEY_TPM=1 for the TPM)' : ', the TPM') : ''}`);
+console.log(`Batcave tests on ${MAC ? 'a Mac' : WIN ? 'Windows' : process.platform}, Node ${process.version}, ${AT_ONCE} at a time${WIN ? (env0.BATCAVEKEY_SOFTWARE ? ', software key (BATCAVEKEY_TPM=1 for the TPM)' : ', the TPM') : ''}`);
 const skipped = SUITES.map(s => [s, why(s)]).filter(([, w]) => w);
 const done = await Promise.all(SUITES.filter(s => !why(s)).map(run));
 const said = new Map();   // the parts of one suite skipped for one reason are one line: chrome-1..7

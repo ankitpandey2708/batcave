@@ -13,12 +13,8 @@ export function findChrome() {
   const base = process.env.PLAYWRIGHT_BROWSERS_PATH || (win ? join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'ms-playwright') : join(homedir(), 'Library/Caches/ms-playwright'));
   const builds = readdirSync(base).filter(d => /^chromium-\d+$/.test(d)).sort((a, b) => +b.split('-')[1] - +a.split('-')[1]);
   for (const b of builds) {
-    // A Mac's build is chrome-mac-arm64 on Apple silicon, chrome-mac-x64 (or chrome-mac, in older ones) on an Intel Mac
-    const dirs = win ? ['chrome-win64'] : process.arch === 'arm64' ? ['chrome-mac-arm64'] : ['chrome-mac-x64', 'chrome-mac'];
-    for (const d of dirs) {
-      const p = win ? join(base, b, d, 'chrome.exe') : join(base, b, d, 'Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing');
-      if (existsSync(p)) return p;
-    }
+    const p = win ? join(base, b, 'chrome-win64', 'chrome.exe') : join(base, b, 'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing');
+    if (existsSync(p)) return p;
   }
   throw new Error('no Chrome for Testing build found');
 }
