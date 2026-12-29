@@ -92,6 +92,9 @@ const mine = s => SUITES.indexOf(s) % shardN === shardI - 1;
 const why = s => {
   if (!mine(s)) return 'not asked for';
   if (s.same && process.env.OS_SPECIFIC && !only.length) return 'not asked for';
+  // NO_BROWSER=1 (GitHub's Intel Mac): no suite that drives Chrome. That machine is slow enough that Chrome misses the
+  // times a sign-in allows, so a failure there would not mean Batcave is broken. Windows and the Apple-silicon job run them.
+  if (process.env.NO_BROWSER && (s.needs || []).includes('chrome') && !only.length) return 'not asked for';
   if (only.length && !only.some(o => s.name === o || s.name.startsWith(o + '-') || s.file === o || s.file === o + '.mjs')) return 'not asked for';
   if (s.never) return s.never;
   if (s.mac && !MAC) return 'Mac only: ' + s.mac;

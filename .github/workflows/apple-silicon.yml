@@ -18,7 +18,9 @@ env:
 jobs:
   enclave:
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: 30
+    env:
+      AT_ONCE: 2
     steps:
       - uses: actions/checkout@v4
       - name: Node, the version in tools/node.pin
@@ -34,7 +36,7 @@ jobs:
           path: ~/Library/Caches/ms-playwright
           key: chrome-${{ runner.os }}-${{ runner.arch }}-${{ env.PLAYWRIGHT_VERSION }}
       - run: npx -y "playwright@$PLAYWRIGHT_VERSION" install chromium
-      - name: The Secure Enclave parts (REQUIRE_ENCLAVE fails the job if this Mac has none, rather than skipping them)
-        run: node tools/test.mjs batcavekey gateway-1
+      - name: The Secure Enclave and Chrome parts (REQUIRE_ENCLAVE fails the job if this Mac has none, rather than skipping them)
+        run: node tools/test.mjs batcavekey gateway attach outside update
         env:
           REQUIRE_ENCLAVE: '1'
