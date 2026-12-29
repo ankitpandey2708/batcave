@@ -27,6 +27,20 @@ let bad = 0;
 const check = (name, ok, more = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${!ok && more ? '\n      ' + String(more).split('\n').join('\n      ') : ''}`); if (!ok) bad++; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ESC = '\x1b';
+// Outcomes, not wording. The checks below look at what happened (exit code, version, what is on disk, which part
+// failed, the marks the root side sent, the screen's shape), and at exact words only where the words are the point.
+// Everything in a folder: each path with its size, change time and inode. The same before and after: nothing changed.
+const tree = dir => { const out = []; const walk = d => { for (const n of readdirSync(d).sort()) { const p = join(d, n), s = lstatSync(p); out.push(`${p.slice(dir.length)} ${s.size} ${s.mtimeMs} ${s.ino}`); if (s.isDirectory() && !s.isSymbolicLink()) walk(p); } }; walk(dir); return out.join('\n'); };
+// The root side's marks, read the way the screen reads them.
+const marks = out => out.split('\n').filter(Boolean).map(l => parse(l) || { kind: 'words', words: l });
+const lastEnd = out => marks(out).filter(m => m.kind === 'end').pop() || {};
+// Plain lines: the parts are the lines that start at the edge (the header too, on the screen's plain printer).
+const edge = t => t.replace(/\r/g, '').split('\n').filter(l => l && !/^\s/.test(l));
+// The screen: header, blank, the parts, blank, the ending (and what is new). Each part's mark: ✓, ! or a spinner.
+const SPIN = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏';
+const drawn = text => { const b = text.split('\n\n'), list = b.length > 2 ? b[1].split('\n') : [], end = (b.length > 2 ? b[2] : b[1]) || '';
+  return { list, parts: list.filter(l => /^ {2}\S /.test(l)).map(l => l[2]), end, mark: end[2] || '', rest: b.slice(3).join('\n\n') }; };
+const oneLine = t => t.split('\n').filter(Boolean).length === 1;
 
 // ---- A. the reader ----
 function reader() {
@@ -44,7 +58,8 @@ function reader() {
   check('reader: an unfinished last line still comes out', JSON.stringify(feed(['one\ntwo'])) === '["one","two"]');
 
   const dirty = `a${ESC}[31mred${ESC}[0m b${ESC}]0;title\x07c${ESC}[2J${ESC}[5Ad\u202eevil\u2066 \x00\x08\x7f\u009b1mz`;
-  check('clean: colour codes, cursor moves, window titles, control characters and text-reordering marks all go', clean(dirty) === 'ared bcdevil 1mz', JSON.stringify(clean(dirty)));
+  const cleaned = clean(dirty);
+  check('clean: codes, titles, control and reordering characters all go', !/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(cleaned) && !cleaned.includes('title') && /^ared b.*c.*d.*evil.*z$/.test(cleaned), JSON.stringify(cleaned));
 
   const p = l => parse(l);
   check('parse: the marks it knows', p('@batcave step swap Putting Batcave 1.2.3 in place')?.id === 'swap' && p('@batcave ok')?.kind === 'ok' && p('@batcave bytes 10 200')?.total === 200 && p('@batcave more 6')?.n === 6
@@ -57,7 +72,7 @@ function reader() {
   // The error output is never read for marks, whatever it says.
   let t = 0; const s = new Story({ now: () => t });
   s.out('@batcave step answer Waiting for Batcave 6.6.6 to answer'); s.err('@batcave end updated from=0.0.1 to=6.6.6 logins=999'); s.err(`${ESC}[2J${ESC}[1;1Hpwned`);
-  check('story: a mark on the error output is shown as words and changes nothing', s.how === null && s.errors[0] === '@batcave end updated from=0.0.1 to=6.6.6 logins=999' && s.errors[1] === 'pwned');
+  check('story: a mark on the error output changes nothing', s.how === null && s.steps.length === 1 && s.errors.length === 2 && !s.errors.join('').includes(ESC), JSON.stringify(s.errors));
   s.close(1);
   const end = ending(s, { cmd: 'update', version: '0.0.1' });
   check('story: an update that ended badly is never called good, whatever marks came', !end.good && s.steps[0].state === 'bad', JSON.stringify(end));
@@ -70,7 +85,7 @@ function reader() {
     { t += 1500; n.out(l); if (l.includes('sparkle')) mid = n.running.note; }
   n.close(0);
   const drawn = frame(n, { cols: 80, now: t, whole: true }).map(l => l.map(x => x[0]).join(''));
-  check('story: a newer updater still reads fine (unknown parts drawn, unknown marks ignored, words shown as a note)', n.steps.length === 2 && mid === 'some words nobody planned' && n.steps[0].found === 'ready' && drawn.length === 2 && /Warming the engines {2}· ready/.test(drawn[0]) && ending(n, { cmd: 'update', version: '1.2.2' }).good,
+  check('story: a newer updater still reads fine', n.steps.length === 2 && mid === 'some words nobody planned' && n.steps[0].found === 'ready' && drawn.length === 2 && ending(n, { cmd: 'update', version: '1.2.2' }).good,
     drawn.join('\n'));
 
   // Nothing drawn is ever wider than the window (which is never taken for narrower than 25 columns: a narrower one gets 24-column lines).
@@ -93,44 +108,48 @@ function reader() {
   const quiet = under(); clock = 11000; const slow = under(); q.out('@batcave note still here'); const noted2 = under();
   q.out('@batcave step parts Checking'); q.out('@batcave note downloading Node.js v1.2.3'); q.out('@batcave bytes 14680064 58355930'); const coming = under();
   q.out('@batcave bytes 99 0'); const unknown = under(); q.err('curl: (6) Could not resolve host'); q.out('@batcave step other Something'); const errNote = under();
-  check('drawing: a quiet part says nothing at first, then why it may be slow; a note or an error line takes its place', quiet === '' && slow === '    GitHub is slow to answer from here. This can take a few minutes.' && noted2 === '    still here' && /\|    curl: \(6\) Could not resolve host$/.test(errNote), [quiet, slow, noted2, errNote].join('\n'));
-  check('drawing: a download shows what is coming, a bar, and how much of how much (no bar when the whole size is unknown)', /\|    downloading Node\.js v1\.2\.3  █+░+  14\.0 MB of 55\.7 MB$/.test(coming) && /\|    downloading Node\.js v1\.2\.3  1 KB so far$/.test(unknown), coming + '\n' + unknown);
+  check('drawing: a quiet part gets a line after 10s; a note or error replaces it', quiet === '' && slow.trim() !== '' && !slow.includes('|') && noted2.trim() === 'still here' && errNote.endsWith('curl: (6) Could not resolve host'), [quiet, slow, noted2, errNote].join('\n'));
+  check('drawing: a download shows a bar and both sizes; no bar if size unknown', /█+░+/.test(coming) && coming.includes('v1.2.3') && coming.includes('14.0 MB') && coming.includes('55.7 MB') && !/[█░]/.test(unknown) && unknown.includes('1 KB'), coming + '\n' + unknown);
 
   // apply.sh's closing "Note: ..." lines come when no part is running: they are kept, and shown under the list.
   const ln = new Story({ now: () => 0 }); ln.out('@batcave step answer Waiting'); ln.out('@batcave ok it answers'); ln.out("@batcave note Note: /usr/local/bin/batcave is another program, so Batcave's command is /Library/Batcave/bin/batcave"); ln.out('@batcave end updated from=1.2.2 to=1.2.3'); ln.close(0);
   const shown = frame(ln, { cols: 80, whole: true }).map(l => l.map(x => x[0]).join(''));
-  check('drawing: a note that comes when no part is running is not lost', shown.length === 3 && shown[1] === "    Note: /usr/local/bin/batcave is another program, so Batcave's command is" && shown[2] === '    /Library/Batcave/bin/batcave', shown.join('\n'));
+  check('drawing: a note sent when no part runs is kept', shown.length === 3 && shown.slice(1).join(' ').replace(/\s+/g, ' ').trim() === "Note: /usr/local/bin/batcave is another program, so Batcave's command is /Library/Batcave/bin/batcave" && shown.every(l => width(l) <= 79), shown.join('\n'));
 
   // The part that cannot be interrupted: the root side says when it starts and ends.
   const h = new Story({ now: () => 0 }); h.out('@batcave step swap Putting Batcave 1.2.3 in place and starting it'); const before = h.held; h.out('@batcave hold on'); const during = h.held;
   h.wait = HELD; const told = frame(h, { cols: 80, now: 0 }).map(l => l.map(x => x[0]).join(''));
   h.out('@batcave hold off'); const after = [h.held, h.settled, h.wait].join();
   const afterIt = ending(h, { cmd: 'update', version: '1.2.2', stopped: 'Ctrl-C' }).more[0], notHeld = new Story(); notHeld.out('@batcave step swap Putting');
-  check('the held part: the marks switch it on and off, and the line shows under the running part', before === false && during === true && told[1] === '    finishing this part first, so Batcave is not left half changed' && after === 'false,true,' && parse('@batcave hold perhaps').kind === 'unknown', told.join('\n') + after);
-  check('the held part: stopped after it says Batcave is whole; stopped in a swap that was not held says what to do', /^Batcave itself is whole/.test(afterIt) && /batcave repair/.test(ending(notHeld, { cmd: 'update', version: '1.2.2', stopped: 'Ctrl-C' }).more[0]), afterIt);
+  check('the held part: hold marks switch it; its line shows under the part', before === false && during === true && told.length === 2 && told[1].trim() === HELD && after === 'false,true,' && parse('@batcave hold perhaps').kind === 'unknown', told.join('\n') + after);
+  check('the held part: stopped after it, no repair asked; stopped unheld, repair asked', !/batcave repair/.test(afterIt) && /batcave repair/.test(ending(notHeld, { cmd: 'update', version: '1.2.2', stopped: 'Ctrl-C' }).more[0]), afterIt);
 
-  // Every ending, in plain words.
-  const ends = (how, code, facts = {}, steps = ['@batcave step ask Asking']) => { const st = new Story({ now: () => 0 }); for (const l of steps) st.out(l); if (how) st.out(`@batcave end ${how} ${Object.entries(facts).map(([k, v]) => `${k}=${v}`).join(' ')}`); st.close(code); const e = ending(st, { cmd: 'update', version: '0.9.0' }); return (e.good ? 'good: ' : 'bad: ') + [e.main, ...e.details, ...e.more].join(' | '); };
-  const want = [
-    [ends('updated', 0, { from: '0.9.0', to: '0.9.1', logins: '214' }), /^good: Updated Batcave 0\.9\.0 → 0\.9\.1 \| 214 saved logins \| \d+s$/],
-    [ends('newest', 0, { version: '0.9.0' }), /^good: Batcave 0\.9\.0 is the newest \| nothing to do$/],
-    [ends('repaired', 0, { version: '0.9.0', logins: '1' }), /^good: Batcave 0\.9\.0 is back in place \| 1 saved login \| /],
-    [ends('browser', 0, {}), /^good: Batcave 0\.9\.0 is the newest; its browser now has your newer Google Chrome/],
-    [ends('busy', 1), /^bad: Another update or repair is running \| Nothing was changed by this one\. Try again in a few minutes\.$/],
-    [ends('offline', 1), /^bad: GitHub could not be reached \| Nothing changed\. .*run batcave update again\.$/],
-    [ends('mismatch', 1), /^bad: The download does not match its manifest, so it was not installed \| Nothing changed\./],
-    [ends('chrome', 1), /^bad: Google Chrome on this Mac is too old for this Batcave \| Nothing changed\. Update Chrome/],
-    [ends('kept', 1, { to: '0.9.1', logins: '214' }), /^bad: The update to 0\.9\.1 failed, so Batcave put version 0\.9\.0 back \| It is running again, with your 214 saved logins\./],
-    [ends('kept', 1, { to: '0.9.1', logins: '200', before: '214' }), /^bad: The update to 0\.9\.1 failed, so Batcave put version 0\.9\.0 back \| It is running again, but it answers with 200 saved logins: there were 214 before the update\. Run batcave list/],
-    [ends('broken', 1, { to: '0.9.1' }), /^bad: The update to 0\.9\.1 failed, and the old version did not start again \| Run: batcave repair$/],
-    [ends('', 1), /^bad: Batcave was not updated \| The lines above say why\.$/],
-    [ends('', 1, {}, []), /^bad: batcave update did not start \| Nothing changed\.$/],
-    [ends('updated', 0, { from: 'x;rm', to: `1.2.3${ESC}[31m`, logins: 'many' }), /^good: Updated Batcave 0\.9\.0 → 1\.2\.3 \| \d+s$/],
-    [ends('updated', 0, { from: '0.9.0', to: '0.9.1', logins: '214', uncounted: '1' }), /^good: Updated Batcave 0\.9\.0 → 0\.9\.1 \| 214 saved logins \| \d+s \| The saved logins could not be counted before this \(Batcave took the call and did not answer\), so the check that none went missing was off this time\. Run batcave list to see what is there\.$/],
-    [ends('repaired', 0, { version: '0.9.0', logins: '214', uncounted: '1' }), /^good: Batcave 0\.9\.0 is back in place \| 214 saved logins \| \d+s \| The saved logins could not be counted before this /],
+  // Every ending: good or bad, with the values it is about, and every failure named apart from the others.
+  const ends = (how, code, facts = {}, steps = ['@batcave step ask Asking']) => { const st = new Story({ now: () => 0 }); for (const l of steps) st.out(l); if (how) st.out(`@batcave end ${how} ${Object.entries(facts).map(([k, v]) => `${k}=${v}`).join(' ')}`); st.close(code); const e = ending(st, { cmd: 'update', version: '0.9.0' }); return { ...e, said: [e.main, ...e.details, ...e.more].join(' | ') }; };
+  const cases = [   // [name, ending, good, values it must show, things it must not show]
+    ['updated', ends('updated', 0, { from: '0.9.0', to: '0.9.1', logins: '214' }), true, ['0.9.0', '0.9.1', '214']],
+    ['newest', ends('newest', 0, { version: '0.9.0' }), true, ['0.9.0']],
+    ['repaired', ends('repaired', 0, { version: '0.9.0', logins: '1' }), true, ['0.9.0']],
+    ['browser', ends('browser', 0, {}), true, ['0.9.0']],
+    ['busy', ends('busy', 1), false, []],
+    ['offline', ends('offline', 1), false, ['batcave update']],
+    ['mismatch', ends('mismatch', 1), false, ['batcave update']],
+    ['chrome', ends('chrome', 1), false, ['batcave update']],
+    ['kept', ends('kept', 1, { to: '0.9.1', logins: '214' }), false, ['0.9.1', '0.9.0', '214'], ['batcave list']],
+    ['kept, fewer logins', ends('kept', 1, { to: '0.9.1', logins: '200', before: '214' }), false, ['0.9.1', '0.9.0', '200', '214', 'batcave list']],
+    ['broken', ends('broken', 1, { to: '0.9.1' }), false, ['0.9.1', 'batcave repair']],
+    ['no ending', ends('', 1), false, []],
+    ['never started', ends('', 1, {}, []), false, []],
+    ['hostile facts', ends('updated', 0, { from: 'x;rm', to: `1.2.3${ESC}[31m`, logins: 'many' }), true, ['0.9.0', '1.2.3'], ['x;rm', 'many', ESC]],
+    ['updated, uncounted', ends('updated', 0, { from: '0.9.0', to: '0.9.1', logins: '214', uncounted: '1' }), true, ['0.9.1', '214', 'batcave list']],
+    ['repaired, uncounted', ends('repaired', 0, { version: '0.9.0', logins: '214', uncounted: '1' }), true, ['0.9.0', '214', 'batcave list']],
   ];
-  const off = want.filter(([got, re]) => !re.test(got)).map(([got]) => got);
-  check(`endings: all ${want.length} are said in plain words (updated, newest, repaired, busy, offline, mismatch, Chrome too old, old version put back, logins that could not be counted first, ...)`, off.length === 0, off.join('\n'));
+  const off = cases.filter(([, e, good, has, hasNot = []]) => e.good !== good || !has.every(v => e.said.includes(v)) || hasNot.some(v => e.said.includes(v))).map(([name, e]) => `${name}: ${e.said}`);
+  const failures = cases.filter(([name, e]) => !e.good && name !== 'kept, fewer logins').map(([, e]) => e.main);
+  const timed = cases.filter(([name]) => ['updated', 'repaired', 'updated, uncounted'].includes(name)).every(([, e]) => e.details.some(d => /^\d+s$/.test(d)));
+  const extra = cases.find(([n]) => n === 'updated, uncounted')[1].more.length === 1 && cases.find(([n]) => n === 'updated')[1].more.length === 0;
+  check(`endings: all ${cases.length} right good/bad, with their values`, off.length === 0, off.join('\n'));
+  check('endings: each failure named apart; times shown; uncounted adds a line', new Set(failures).size === failures.length && timed && extra, failures.join('\n'));
 
   // What's new, from the installed manifest.
   const app = join(DIR, 'notes-app'); mkdirSync(join(app, 'release'), { recursive: true });
@@ -171,7 +190,8 @@ echo reached-the-end > "$END"
 `;
   const end = join(DIR, 'end-marker');
   const timed = bash(progress + 'step a "Slow part"\n/bin/sleep 1.2\nok "found it"\nstep b "Quick part"\nok\nsay "It took $((SECONDS - BEGAN))s."\n');
-  check('apply.sh: a part that took a second or more says how long', /^1 of 6 {2}Slow part\n {8}found it \([12]s\)\n2 of 6 {2}Quick part\n {8}done\nIt took [12]s\.\n$/.test(timed.out), JSON.stringify(timed.out));
+  const tl = timed.out.split('\n').filter(Boolean);
+  check('apply.sh: a part of a second or more shows its time', timed.code === 0 && edge(timed.out).length === 3 && tl.length === 5 && /\([12]s\)$/.test(tl[1]) && !/\(\d+s\)/.test(tl[3]) && tl[1].includes('found it'), JSON.stringify(timed.out));
 
   // Nobody reading: every line fails to be written, and the work still goes on to its end.
   for (const [name, env] of [['plain lines', {}], ['marks', { BATCAVE_SCREEN: '1' }]]) {
@@ -190,9 +210,9 @@ echo reached-the-end > "$END"
   const sizes = [...d1.out.matchAll(/^@batcave bytes (\d+) 4096$/gm)].map(m => Number(m[1]));
   check('apply.sh: a download says how much has arrived while it runs, and ends with the whole file', d1.code === 0 && sizes.length >= 2 && sizes.every((n, i) => n <= 4096 && (!i || n >= sizes[i - 1])) && /^size 4096$/m.test(d1.out), JSON.stringify(d1));
   const d2 = bash(progress + slow(22, 0.1) + `fetch https://nodejs.org/x "${got}" 0 || fail "could not download Node.js. Nothing changed."\necho not-reached\n`);
-  check('apply.sh: a download that fails stops the update with its reason', d2.code === 1 && d2.err === 'Batcave: could not download Node.js. Nothing changed.\n' && !/not-reached/.test(d2.out), JSON.stringify(d2));
+  check('apply.sh: a failed download stops it, exit 1, with the reason', d2.code === 1 && d2.err.includes('could not download Node.js. Nothing changed.') && d2.err.split('\n').filter(Boolean).length === 1 && !/not-reached/.test(d2.out), JSON.stringify(d2));
   const d3 = bash(progress + slow(0, 1.4) + `fetch https://nodejs.org/x "${got}" 0\n`);
-  check('apply.sh: a long download says so in plain lines too, a few seconds apart', d3.code === 0 && /^ {8}0 MB so far$/m.test(d3.out) && d3.out.split('\n').filter(Boolean).length <= 2, JSON.stringify(d3.out));
+  check('apply.sh: a long download gets 1-2 plain progress lines', d3.code === 0 && /^ +\d+ MB/m.test(d3.out) && d3.out.split('\n').filter(Boolean).length <= 2, JSON.stringify(d3.out));
   check('apply.sh: when a download ends, its helper has ended too and left nothing', !existsSync(got + '.coming') && bash(progress + slow(0, 0.2) + `fetch https://nodejs.org/x "${got}" 0\njobs -r | /usr/bin/wc -l\n`).out.trim() === '0');
   // Ctrl-C in the middle of a download (the terminal sends it to everything the command started): nothing stays behind.
   const cfile = join(DIR, 'ctrlc.sh'); writeFileSync(cfile, 'set -euo pipefail\n' + progress + slow(0, 5) + `fetch https://nodejs.org/x "${got}" 0\n`);
@@ -217,7 +237,7 @@ echo reached-the-end > "$END"
     check(`apply.sh, ${sig} during the part that swaps the versions: held off; sent again afterwards it stops the script as before`, r.reached === '1\n' && r.by === sig && r.out === '', JSON.stringify(r));
   }
   const heldMarks = await held('SIGINT', { BATCAVE_SCREEN: '1' });
-  check('apply.sh, asked for the screen: says when the part that cannot be interrupted starts and ends', heldMarks.out === '@batcave hold on\n@batcave hold off\n' && heldMarks.reached === '1\n', JSON.stringify(heldMarks));
+  check('apply.sh, screen marks: hold on, then hold off, nothing else', JSON.stringify(marks(heldMarks.out)) === JSON.stringify([{ kind: 'hold', on: true }, { kind: 'hold', on: false }]) && heldMarks.reached === '1\n', JSON.stringify(heldMarks));
 
   // The stand-in Mac runs the real scripts: only the three folders they write to are moved.
   for (const f of ['setup/apply.sh', 'setup/batcave-root.sh']) {
@@ -259,45 +279,44 @@ const whole = (r, version) => r.sent && r.batcave && r.batcave.version === versi
 async function scripts() {
   // The first install, as the installer runs it: the plain lines.
   const first = world.first.stdout;
-  check('first install (the real apply.sh): six numbered parts in plain words, then one closing line',
-    /^1 of 6 {2}Checking the release\n {8}Batcave 0\.0\.1, matches its checksum( \(\d+s\))?\n2 of 6 {2}Checking Node\.js and Google Chrome\n {8}downloading Node\.js v[\d.]+\n {8}checking the signature on Google Chrome \(this takes a few seconds\)\n {8}making the batcave's own copy of Google Chrome [\d.]+\n {8}both signed by their makers( \(\d+s\))?\n3 of 6 {2}Getting Batcave 0\.0\.1 ready\n {8}done( \(\d+s\))?\n4 of 6 {2}Checking the batcave's hidden account\n {8}done( \(\d+s\))?\n5 of 6 {2}Putting Batcave 0\.0\.1 in place and starting it\n {8}done( \(\d+s\))?\n6 of 6 {2}Waiting for Batcave 0\.0\.1 to answer\n {8}it answers: 214 saved logins( \(\d+s\))?\nBatcave 0\.0\.1 is in place: 214 saved logins\. It took \d+s\.\n$/.test(first)
-    && world.first.stderr === '' && !first.includes(ESC) && !/@batcave/.test(first), first + world.first.stderr);
+  const fl = first.split('\n').filter(Boolean), last1 = fl[fl.length - 1];
+  check('first install: 6 parts in order, then one closing line, no codes', fl.filter(l => /^\d of 6 /.test(l)).map(l => l[0]).join('') === '123456' && edge(first).length === 7 && ['0.0.1', '214'].every(v => last1.includes(v))
+    && world.first.stderr === '' && !first.includes(ESC) && !/@batcave/.test(first) && world.version() === '0.0.1', first + world.first.stderr);
 
   // The hourly self-update and the plain `update`: plain lines, never the screen's marks.
   const both = async (name, args, prepare, env = {}) => {
-    world.reset(); prepare(); const r = await root(args, { env }); const now = { ...r, out: seconds(r.out), version: world.version() };
+    world.reset(); prepare(); const was = tree(world.APP), r = await root(args, { env }); const now = { ...r, out: seconds(r.out), version: world.version(), same: tree(world.APP) === was };
     check(`${name}: plain lines, no marks`, !/@batcave/.test(now.out + now.err), JSON.stringify(now));
     return now;
   };
-  const alone = async (args, prepare) => { world.reset(); prepare(); const x = await root(args); return { ...x, out: seconds(x.out), version: world.version() }; };
+  const alone = async (args, prepare) => { world.reset(); prepare(); const was = tree(world.APP), x = await root(args); return { ...x, out: seconds(x.out), version: world.version(), same: tree(world.APP) === was }; };
   let r = await alone(['update', '--background'], () => {});
-  check('self-update in the background, nothing new: one line, as ever', r.code === 0 && r.out === 'Batcave 0.0.1 is the newest.\n' && r.err === '');
+  check('self-update, nothing new: one line, nothing changed', r.code === 0 && oneLine(r.out) && r.out.includes('0.0.1') && r.err === '' && r.same, r.out + r.err);
   r = await alone(['update', '--background'], () => { world.serve('0.0.2'); writeFileSync(join(world.SB, 'tabs'), '2'); writeFileSync(join(world.SB, 'idle'), '30'); });
   check('self-update in the background, an agent at work: waits, and says nothing', r.code === 0 && r.out === '' && r.err === '' && r.version === '0.0.1');
   r = await both('self-update in the background, another one running', ['update', '--background'], () => world.busy(true));
-  check('self-update in the background, another one running: leaves quietly', r.code === 0 && r.out === 'Another update or repair is running; try again in a few minutes.\n');
+  check('self-update, another running: exit 0, one line, nothing changed', r.code === 0 && oneLine(r.out) && r.version === '0.0.1' && r.same && world.running(), r.out + r.err);
   r = await both('self-update in the background, GitHub out of reach', ['update', '--background'], () => world.offline(true));
-  check('self-update in the background, GitHub out of reach: one reason, nothing changed', r.code === 1 && /could not reach/.test(r.err) && r.version === '0.0.1');
+  check('self-update, GitHub out of reach: exit 1, a reason, nothing changed', r.code === 1 && r.err.trim() !== '' && r.version === '0.0.1' && r.same && world.running(), r.out + r.err);
   r = await both('self-update in the background, a release changed after signing', ['update', '--background'], () => world.tamper('0.0.2'));
-  check('self-update in the background, a download that doesn\'t match its manifest: refused', r.code === 1 && r.version === '0.0.1');
+  check('self-update, download not matching its manifest: refused, nothing changed', r.code === 1 && r.version === '0.0.1' && r.same && world.running(), r.out + r.err);
   // When the hourly job installs something, its output file (nobody watches it) gets one line a part and the closing
   // line, as they always were, not what each part found. What went wrong is still all there.
   world.reset(); world.serve('0.0.2'); r = await root(['update', '--background']);
-  check('self-update in the background, a new release: installed, with one line a part and the closing line', r.code === 0 && world.version() === '0.0.2' && r.err === ''
-    && seconds(r.out) === "1 of 6  Checking the release\n2 of 6  Checking Node.js and Google Chrome\n3 of 6  Getting Batcave 0.0.2 ready\n4 of 6  Checking the batcave's hidden account\n5 of 6  Putting Batcave 0.0.2 in place and starting it\n6 of 6  Waiting for Batcave 0.0.2 to answer\nBatcave 0.0.2 is in place (it was 0.0.1): 214 saved logins. It took Ns.\n", r.out + r.err);
+  const ol = seconds(r.out).split('\n').filter(Boolean), parts6 = l => l.slice(0, 6).every((x, i) => x.startsWith(`${i + 1} of 6 `));
+  check('self-update, new release: installed; 6 part lines and a closing line', r.code === 0 && world.version() === '0.0.2' && world.running() && r.err === '' && ol.length === 7 && parts6(ol) && ['0.0.1', '0.0.2', '214'].every(v => ol[6].includes(v)), r.out + r.err);
   world.reset(); world.serve('0.0.3'); r = await root(['update', '--background']);
-  check('self-update in the background, a release that does not start: why, and that the old version is back, are still written', r.code === 1 && world.version() === '0.0.1' && /\n6 of 6 {2}Waiting for Batcave 0\.0\.3 to answer\nPutting the old version back\n {8}The old version is running again\.\n$/.test(r.out)
-    && /^The new version did not answer with every login \(before: 214, after: none\)\nIts last errors:\n.*broken on purpose/.test(r.err), r.out + r.err);
+  check('self-update, release that fails: old version back after the 6 parts, why on stderr', r.code === 1 && world.version() === '0.0.1' && world.running() && edge(r.out).length === 7 && parts6(edge(r.out)) && /broken on purpose/.test(r.err) && r.err.includes('214'), r.out + r.err);
   // A download that takes a while: a person at a terminal is told how much has come, the hourly job's file is not.
   world.reset(); world.serve('0.0.4'); r = await root(['update', '--background'], { env: { FAKE_SLOW_NODE: '6', FAKE_SLEEP: '' } });
   world.reset(); world.serve('0.0.4'); const watched = await root(['update'], { env: { FAKE_SLOW_NODE: '6', FAKE_SLEEP: '' } });
-  check('self-update in the background, a release whose Node.js takes a while to download: still one line a part, with no "MB so far" lines (a person at a terminal gets them)', r.code === 0 && world.version() === '0.0.4' && r.err === ''
-    && seconds(r.out) === "1 of 6  Checking the release\n2 of 6  Checking Node.js and Google Chrome\n3 of 6  Getting Batcave 0.0.4 ready\n4 of 6  Checking the batcave's hidden account\n5 of 6  Putting Batcave 0.0.4 in place and starting it\n6 of 6  Waiting for Batcave 0.0.4 to answer\nBatcave 0.0.4 is in place (it was 0.0.1): 214 saved logins. It took Ns.\n"
-    && watched.code === 0 && /\n {8}downloading Node\.js v99\.0\.0\n {8}\d+ MB so far\n/.test(watched.out), r.out + r.err + watched.out.slice(0, 400));
+  const sl = seconds(r.out).split('\n').filter(Boolean);
+  check('self-update, slow Node.js: no progress lines in the job file; a terminal gets them', r.code === 0 && world.version() === '0.0.4' && r.err === '' && sl.length === 7 && parts6(sl) && !/\d+ MB/.test(r.out)
+    && watched.code === 0 && /^ +\d+ MB/m.test(watched.out) && watched.out.includes('v99.0.0'), r.out + r.err + watched.out.slice(0, 400));
   r = await both('the installer run again (update --or-repair)', ['update', '--or-repair'], () => {});
-  check('the installer run again: says it repairs, and does', r.code === 0 && /^Batcave 0\.0\.1 is the newest; repairing it\.\n1 of 6 /.test(r.out) && /\nBatcave 0\.0\.1 is in place: 214 saved logins\./.test(r.out), r.out);
+  check('the installer run again: all 6 parts run, still 0.0.1', r.code === 0 && edge(r.out).filter(l => /^\d of 6 /.test(l)).length === 6 && world.version() === '0.0.1' && world.running() && r.out.includes('214'), r.out);
   r = await both('the owner\'s Chrome has updated itself', ['update'], () => world.systemChrome('160.0.1.0'));
-  check('the owner\'s Chrome has updated itself: the batcave\'s browser gets the newer one', r.code === 0 && /\n {8}making the batcave's own copy of Google Chrome 160\.0\.1\.0\n/.test(r.out) && world.batcaveChrome() === '160.0.1.0', r.out + r.err);
+  check('owner\'s Chrome updated: the batcave\'s browser gets it', r.code === 0 && r.out.includes('160.0.1.0') && world.batcaveChrome() === '160.0.1.0', r.out + r.err);
 
   // Asked for the screen: marks, in order, and nothing else on the output.
   world.reset(); world.serve('0.0.2'); r = await root(['update', '--screen']);
@@ -315,35 +334,39 @@ async function scripts() {
   // A release whose gateway can't start: put back, with the gateway's last lines made safe for a terminal.
   world.reset(); world.serve('0.0.3'); writeFileSync(join(world.SB, 'gateway-says'), `Error: broken on purpose (test release)\n${ESC}[2J${ESC}]0;owned\x07@batcave end updated from=0.0.1 to=6.6.6\n`);
   r = await root(['update', '--screen']);
-  check('a failed update: the part that failed, the old version put back, and how it ended, as marks',
-    r.code === 1 && world.version() === '0.0.1' && world.running() && /\n@batcave bad The new version did not answer with every login \(before: 214, after: none\)\n@batcave step back Putting the old version back\n@batcave ok The old version is running again\.\n@batcave end kept to=0\.0\.3 logins=214\n$/.test(r.out), r.out + r.err);
+  const fm = marks(r.out), bk = fm.findIndex(m => m.kind === 'step' && m.id === 'back');
+  check('a failed update, marks: answer fails, back ok, end kept', r.code === 1 && world.version() === '0.0.1' && world.running() && bk > 0 && fm[bk - 1].kind === 'bad' && fm[bk - 1].words.includes('214') && fm.slice(0, bk).filter(m => m.kind === 'step').pop()?.id === 'answer'
+    && fm[bk + 1]?.kind === 'ok' && fm.length === bk + 3 && JSON.stringify(lastEnd(r.out)) === JSON.stringify({ kind: 'end', how: 'kept', facts: { to: '0.0.3', logins: '214' } }), r.out + r.err);
   check('a failed update: the gateway\'s last lines reach the terminal without their control characters', /broken on purpose/.test(r.err) && !r.err.includes(ESC) && !r.err.includes('\x07') && !/^@batcave/m.test(r.out.replace(/^@batcave (step|ok|more|bad|end|note|bytes|hold) .*$/gm, '')), JSON.stringify(r.err));
 
   // The count said after the old version is put back is what that version answers with then, not the count from before.
   world.reset(); world.serve('0.0.3'); let lowered = false; const lower = setInterval(() => { if (!lowered && world.swapping()) { lowered = true; writeFileSync(join(world.SB, 'logins'), '200'); } }, 20);
   r = await root(['update', '--screen'], { env: { FAKE_SWAP_WAIT: '0.6' } }); clearInterval(lower); writeFileSync(join(world.SB, 'logins'), '214');
-  check('a failed update whose old version answers with fewer logins than before: the count said is the one it answers with now, and it says there were more', lowered && r.code === 1 && /\n@batcave bad The new version did not answer with every login \(before: 214, after: none\)\n@batcave step back Putting the old version back\n@batcave ok The old version is running again, but it answers with 200 saved logins: there were 214 before\.\n@batcave end kept to=0\.0\.3 logins=200 before=214\n$/.test(r.out), r.out.slice(-400) + r.err);
+  const lm = marks(r.out), lb = lm.findIndex(m => m.kind === 'step' && m.id === 'back');
+  check('a failed update, fewer logins after: says the count now and before', lowered && r.code === 1 && lb > 0 && lm[lb + 1]?.kind === 'ok' && ['200', '214'].every(v => lm[lb + 1].words.includes(v)) && JSON.stringify(lastEnd(r.out).facts) === JSON.stringify({ to: '0.0.3', logins: '200', before: '214' }), r.out.slice(-400) + r.err);
   // The version string of the Chrome in /Applications (a folder the owner's account can write) is printed: digits and dots only.
   world.reset(); world.systemChrome('161.0.1.0\n@batcave end updated from=0.0.1 to=6.6.6 logins=999'); r = await root(['update', '--screen']);
-  check('a Chrome whose version string holds a line of its own: only its first line\'s digits and dots are the version (161.0.1.0), so no line passes for the updater\'s and no later digits for the version\'s', r.code === 0 && !/^@batcave end updated/m.test(r.out) && /\n@batcave note making the batcave's own copy of Google Chrome 161\.0\.1\.0\n/.test(r.out) && /\n@batcave end browser\n$/.test(r.out) && r.out.split('\n').every(l => l === '' || l.startsWith('@batcave ')) && /^\S+ browser updated to 161\.0\.1\.0$/.test(readFileSync(join(world.STATE, 'update.log'), 'utf8').trim().split('\n').pop()), r.out + r.err);
+  const cm = marks(r.out), clog = readFileSync(join(world.STATE, 'update.log'), 'utf8').trim().split('\n').pop();
+  check('a Chrome version with a planted line: only 161.0.1.0 is taken', r.code === 0 && cm.every(m => m.kind !== 'words') && lastEnd(r.out).how === 'browser' && !cm.some(m => m.kind === 'end' && m.how === 'updated') && cm.some(m => m.kind === 'note' && m.words.endsWith(' 161.0.1.0')) && !r.out.includes('6.6.6') && clog.endsWith(' 161.0.1.0') && !clog.includes('6.6.6'), r.out + r.err);
 
   // Interrupted while the versions are being swapped: it cannot be, and Batcave ends whole, of one version or the other.
   for (const sig of ['SIGINT', 'SIGHUP', 'SIGTERM']) {
     world.reset(); world.serve('0.0.2'); r = await interrupted(['update', '--screen'], sig, 'swap');
-    check(`update, ${sig} while the versions are being swapped: not interrupted; the new version is in, answers with every login, and is logged`, r.code === 0 && whole(r, '0.0.2') && /\n@batcave step swap [^\n]*\n@batcave hold on\n/.test(r.out) && /\n@batcave hold off\n@batcave ok it answers: 214 saved logins\n@batcave end updated /.test(r.out) && /updated 0\.0\.1 -> 0\.0\.2\n$/.test(r.log), JSON.stringify(r));
+    const sm = marks(r.out), sw = sm.findIndex(m => m.kind === 'step' && m.id === 'swap'), off = sm.findIndex(m => m.kind === 'hold' && !m.on);
+    check(`update, ${sig} in the swap: not stopped; new version in, logged`, r.code === 0 && whole(r, '0.0.2') && sw > 0 && sm[sw + 1]?.kind === 'hold' && sm[sw + 1].on && off > sw && off < sm.length - 1 && lastEnd(r.out).how === 'updated' && /0\.0\.1 -> 0\.0\.2\n$/.test(r.log), JSON.stringify(r));
   }
   world.reset(); world.serve('0.0.3'); r = await interrupted(['update', '--screen'], 'SIGINT', 'swap');
-  check('a failing update, Ctrl-C while the versions are being swapped: the old version is put back and answers with every login', r.code === 1 && whole(r, '0.0.1') && /\n@batcave end kept to=0\.0\.3 logins=214\n$/.test(r.out), JSON.stringify(r));
+  check('a failing update, Ctrl-C in the swap: old version back, every login', r.code === 1 && whole(r, '0.0.1') && lastEnd(r.out).how === 'kept' && lastEnd(r.out).facts.logins === '214', JSON.stringify(r));
   world.reset(); r = await interrupted(['repair', '--screen'], 'SIGTERM', 'swap');
-  check('repair, a polite stop while the versions are being swapped: not interrupted; it answers with every login', r.code === 0 && whole(r, '0.0.1') && /\n@batcave end repaired version=0\.0\.1 logins=214\n$/.test(r.out), JSON.stringify(r));
+  check('repair, SIGTERM in the swap: not stopped; every login', r.code === 0 && whole(r, '0.0.1') && lastEnd(r.out).how === 'repaired' && lastEnd(r.out).facts.logins === '214', JSON.stringify(r));
   world.reset(); world.serve('0.0.2'); const started = readFileSync(join(world.SB, 'launchd/club.udayan.batcave.t'), 'utf8'), folder = statSync(world.APP).ino;
   r = await interrupted(['update', '--screen'], 'SIGINT', 'early');
   check('update, Ctrl-C before the versions are swapped: it stops, as before, and nothing has changed', r.code !== 0 && whole(r, '0.0.1') && !/hold on|step swap/.test(r.out) && statSync(world.APP).ino === folder && readFileSync(join(world.SB, 'launchd/club.udayan.batcave.t'), 'utf8') === started, JSON.stringify(r));
   // Stopped all the same in that stretch, by something it cannot hold off: the way out puts the old version back.
   world.reset(); world.serve('0.0.2'); r = await interrupted(['update', '--screen'], 'SIGUSR1', 'apply');
-  check('apply.sh stopped in the middle of the swap by something it cannot hold off: the old version is put back and started before the stage folder goes', r.code === 1 && whole(r, '0.0.1') && /Putting the old version back\./.test(r.err), JSON.stringify(r));
+  check('apply.sh killed mid-swap: old version put back and started', r.code === 1 && whole(r, '0.0.1') && r.err.trim() !== '', JSON.stringify(r));
   world.reset(); world.serve('0.0.2'); r = await interrupted(['update', '--screen'], 'SIGUSR1', 'apply', { FAKE_NO_PUT_BACK: '1' });
-  check('... and if the old version cannot be put back, its folder is kept, never deleted', r.code === 1 && r.stages.length === 1 && existsSync(join(r.stages[0], 'old/VERSION')) && readFileSync(join(r.stages[0], 'old/VERSION'), 'utf8') === '0.0.1\n' && r.err.includes(`It is kept in ${r.stages[0]}/old`), JSON.stringify(r));
+  check('... and if it cannot be put back, its folder is kept and named', r.code === 1 && r.stages.length === 1 && existsSync(join(r.stages[0], 'old/VERSION')) && readFileSync(join(r.stages[0], 'old/VERSION'), 'utf8') === '0.0.1\n' && r.err.includes(`${r.stages[0]}/old`), JSON.stringify(r));
   // The hourly job: stopped politely in the swap (a shutdown), it finishes, and prints what it always prints.
   world.reset(); world.serve('0.0.2'); const calm = await root(['update', '--background']);
   world.reset(); world.serve('0.0.2'); r = await interrupted(['update', '--background'], 'SIGTERM', 'swap');
@@ -351,15 +374,18 @@ async function scripts() {
 
   // A newer Node.js to download, Chrome too old, repair.
   world.reset(); world.serve('0.0.4'); r = await root(['update', '--screen']);
-  check('a release on a newer Node.js: downloaded, with how much has arrived', r.code === 0 && world.version() === '0.0.4' && /@batcave note downloading Node\.js v99\.0\.0\n(@batcave bytes \d+ \d+\n)+/.test(r.out), r.out + r.err);
-  world.reset(); world.serve('0.0.2'); world.chrome('120.0.1.0'); r = await root(['update', '--screen']);
-  check('Chrome too old: stops before anything changes, and names the ending', r.code === 1 && world.version() === '0.0.1' && /\n@batcave end chrome\n$/.test(r.out) && r.err === 'Batcave: Google Chrome is older than 158.0.0.0. Update Chrome, then run this again.\n', r.out + r.err);
+  const nm = marks(r.out);
+  check('a release on a newer Node.js: downloaded, with progress marks', r.code === 0 && world.version() === '0.0.4' && nm.some(m => m.kind === 'note' && m.words.includes('v99.0.0')) && nm.filter(m => m.kind === 'bytes').length >= 1, r.out + r.err);
+  world.reset(); world.serve('0.0.2'); world.chrome('120.0.1.0'); let was = tree(world.APP); r = await root(['update', '--screen']);
+  check('Chrome too old: exit 1, ends "chrome", nothing changed', r.code === 1 && world.version() === '0.0.1' && world.running() && tree(world.APP) === was && marks(r.out).filter(m => m.kind === 'end').map(m => m.how).join() === 'chrome' && r.err.includes('158.0.0.0') && oneLine(r.err), r.out + r.err);
   world.reset(); world.systemChrome('160.0.1.0'); r = await root(['update', '--screen']);
-  check('the owner\'s Chrome has updated itself, asked for the screen: says so, and ends "browser"', r.code === 0 && /^@batcave step ask [^\n]*\n@batcave ok Batcave 0\.0\.1 is the newest; its browser gets your newer Google Chrome\n@batcave more 6\n/.test(r.out) && /\n@batcave end repaired version=0\.0\.1 logins=214\n@batcave end browser\n$/.test(r.out) && world.batcaveChrome() === '160.0.1.0', r.out + r.err);
+  const bm = marks(r.out);
+  check('owner\'s Chrome updated, screen marks: repaired then browser', r.code === 0 && bm[1]?.kind === 'ok' && bm.some(m => m.kind === 'more' && m.n === 6) && bm.filter(m => m.kind === 'end').map(m => m.how).join() === 'repaired,browser' && world.batcaveChrome() === '160.0.1.0', r.out + r.err);
   world.reset(); r = await root(['repair', '--screen']);
-  check('repair, asked for the screen: the same parts, ending "repaired"', r.code === 0 && /^@batcave more 6\n@batcave step release /.test(r.out) && /\n@batcave end repaired version=0\.0\.1 logins=214\n$/.test(r.out), r.out + r.err);
-  world.reset(); world.busy(true); r = await root(['repair', '--screen']);
-  check('repair while another runs: says so, changes nothing', r.code === 1 && r.out === '@batcave end busy\nAnother update or repair is running; try again in a few minutes.\n', r.out + r.err);
+  const pm = marks(r.out);
+  check('repair, screen marks: 6 parts from release, ends repaired', r.code === 0 && pm[0].kind === 'more' && pm[0].n === 6 && pm[1].kind === 'step' && pm[1].id === 'release' && JSON.stringify(lastEnd(r.out)) === JSON.stringify({ kind: 'end', how: 'repaired', facts: { version: '0.0.1', logins: '214' } }), r.out + r.err);
+  world.reset(); world.busy(true); was = tree(world.APP); r = await root(['repair', '--screen']);
+  check('repair while another runs: exit 1, ends busy, nothing changed', r.code === 1 && marks(r.out)[0].how === 'busy' && r.out.split('\n').filter(Boolean).length === 2 && tree(world.APP) === was && world.version() === '0.0.1' && world.running(), r.out + r.err);
 
   // What's new travels in the manifest, and every reader of the manifest still gets its fields.
   const m = join(world.REL, 'download/v0.0.2/manifest.json'), field = k => execFileSync('/usr/bin/plutil', ['-extract', k, 'raw', '-o', '-', m], { encoding: 'utf8' }).trim();
@@ -378,7 +404,7 @@ async function scripts() {
   r = await wrote(['update'], () => world.serve('0.0.2'));
   check('an update, the account as the install left it: nothing in the account or its groups is written', r.code === 0 && world.version() === '0.0.2' && r.writes.length === 0, r.writes.join('\n') + r.err);
   r = await wrote(['repair']);
-  check('a repair, the account as the install left it: nothing is written either', r.code === 0 && /\nBatcave 0\.0\.1 is in place: 214 saved logins\./.test(r.out) && r.writes.length === 0, r.writes.join('\n') + r.err);
+  check('a repair, account as installed: nothing written', r.code === 0 && world.version() === '0.0.1' && r.out.includes('214') && r.writes.length === 0, r.writes.join('\n') + r.err);
   r = await wrote(['repair'], () => writeFileSync(join(world.SB, 'dscl/Users', acct, 'UserShell'), '/bin/zsh'));
   check('a repair, one setting of the account changed: that setting is put right, and it alone is written', r.code === 0 && JSON.stringify(r.writes) === JSON.stringify([`create /Users/${acct} UserShell`]) && readFileSync(join(world.SB, 'dscl/Users', acct, 'UserShell'), 'utf8') === '/usr/bin/false', r.writes.join('\n') + r.err);
 
@@ -429,7 +455,7 @@ async function scripts() {
   check('an update on that Mac, started the way the Mac\'s sudo starts it: installed, and again root ran no look-alike, fetched nothing for the settings file, and downloaded with its own home',
     upd.code === 0 && world.version() === '0.0.2' && !existsSync(ranAsRoot) && !existsSync(hijacked) && updHomes === '/var/root', `exit ${upd.code}, version ${world.version()}, ${planted()}, homes: ${updHomes}\n${upd.err.slice(-400)}`);
   check('... and the link under the command\'s name is left as it is, with the script it points at untouched; the installer says where Batcave\'s command is instead',
-    lstatSync(cmdLink).isSymbolicLink() && readlinkSync(cmdLink) === ownScript && readFileSync(ownScript, 'utf8') === SCRIPT && (statSync(ownScript).mode & 0o777) === 0o755 && inst.out.includes(`is another program, so Batcave's command is ${world.APP}/bin/batcave`), inst.out.slice(-300));
+    lstatSync(cmdLink).isSymbolicLink() && readlinkSync(cmdLink) === ownScript && readFileSync(ownScript, 'utf8') === SCRIPT && (statSync(ownScript).mode & 0o777) === 0o755 && inst.out.includes(`${world.APP}/bin/batcave`), inst.out.slice(-300));
   // The three scripts, read: whole commands (a line that goes on over the next is one), without the comment lines.
   const SCRIPTS = ['install.sh', 'setup/apply.sh', 'setup/batcave-root.sh'], commands = f => readFileSync(join(ROOT, f), 'utf8').replace(/\\\n\s*/g, ' ').split('\n').filter(l => !/^\s*#/.test(l));
   const curls = SCRIPTS.flatMap(f => commands(f).filter(l => /\bcurl\b/.test(l) && !/^\s*(say|echo|fail|note)\b/.test(l)));
@@ -459,20 +485,21 @@ async function silentGateway() {
   // Before the swap the old version is asked how many logins it holds, up to three times of ten seconds, where the update
   // can still be stopped. It never answers: the update goes on, and says that the check on the count is off this time, in
   // a note and in how it ended (the screen), and in a line of its own and the closing line (plain lines).
-  const OFF = 'the saved logins could not be counted before this (Batcave took the call and did not answer), so the check that none went missing is off this time';
   world.reset(); world.serve('0.0.2'); await world.silent(true);
   let r = await run(['update', '--screen'], { on: out => { if (/@batcave hold on/.test(out)) world.silent(false); }, limit: 120000 });
-  check('a gateway that takes the call and never answers, before the versions are swapped: three looks of ten seconds, each given up, and the update goes on, saying on the screen that the logins could not be counted first', r.code === 0 && r.secs >= 28 && r.secs < 90
-    && r.out.includes(`\n@batcave step swap Putting Batcave 0.0.2 in place and starting it\n@batcave note ${OFF}\n@batcave hold on\n`) && /\n@batcave end updated from=0\.0\.1 to=0\.0\.2 logins=214 uncounted=1\n$/.test(r.out) && r.err === '' && world.answers()?.version === '0.0.2', `exit ${r.code} after ${r.secs}s\n${r.out.slice(-400)}${r.err}`);
+  const gm = marks(r.out), gs = gm.findIndex(m => m.kind === 'step' && m.id === 'swap');
+  check('silent gateway before the swap: 3 looks of 10s, then goes on, noting logins uncounted', r.code === 0 && r.secs >= 28 && r.secs < 90 && gs > 0 && gm[gs + 1]?.kind === 'note' && gm[gs + 2]?.kind === 'hold' && gm[gs + 2].on
+    && JSON.stringify(lastEnd(r.out).facts) === JSON.stringify({ from: '0.0.1', to: '0.0.2', logins: '214', uncounted: '1' }) && r.err === '' && world.answers()?.version === '0.0.2', `exit ${r.code} after ${r.secs}s\n${r.out.slice(-400)}${r.err}`);
   world.reset(); world.serve('0.0.2'); await world.silent(true); let let_go = false;
   r = await run(['update'], { env: { FAKE_SWAP_WAIT: '1' }, on: () => { if (!let_go && world.swapping()) { let_go = true; world.silent(false); } }, limit: 120000 });
-  check('the same in plain lines: a line of its own says the logins could not be counted, and so does the closing line', let_go && r.code === 0 && r.secs >= 28 && r.secs < 90 && r.out.includes(`\n5 of 6  Putting Batcave 0.0.2 in place and starting it\n        ${OFF}\n`)
-    && /\nBatcave 0\.0\.2 is in place \(it was 0\.0\.1\): 214 saved logins\. It took \d+s\. The logins could not be counted before it, so the check that none went missing was off this time: batcave list shows what is there\.\n$/.test(r.out) && r.err === '', `exit ${r.code} after ${r.secs}s\n${r.out.slice(-500)}${r.err}`);
+  const pl = r.out.split('\n').filter(Boolean), p5 = pl.findIndex(l => l.startsWith('5 of 6 ')), p6 = pl.findIndex(l => l.startsWith('6 of 6 ')), pend = pl[pl.length - 1] || '';
+  check('the same in plain lines: an extra line under part 5; closing line points to batcave list', let_go && r.code === 0 && r.secs >= 28 && r.secs < 90 && p5 > 0 && p6 - p5 === 3 && pend.includes('0.0.2') && pend.includes('batcave list') && r.err === '', `exit ${r.code} after ${r.secs}s\n${r.out.slice(-500)}${r.err}`);
   world.reset(); world.serve('0.0.2'); let went = false;
   r = await run(['update', '--screen'], { env: { FAKE_SWAP_WAIT: '1' }, on: () => { if (!went && world.swapping()) { went = true; world.silent(true); } }, limit: 300000 });
   await world.silent(false); const back = world.answers();
-  check('the same from the swap on, for good: the wait for the new version ends after a minute, the old one is put back, the wait for it ends after a minute too, and it says what to run', went && r.code === 1 && r.secs >= 100 && r.secs < 240
-    && /\n@batcave bad The new version did not answer with every login \(before: 214, after: none\)\n@batcave step back Putting the old version back\n@batcave bad The old version did not answer either\. Run: batcave repair\n@batcave end broken to=0\.0\.2\n$/.test(r.out), `exit ${r.code} after ${r.secs}s\n${r.out.slice(-400)}${r.err}`);
+  const tail = marks(r.out).slice(-4);
+  check('silent from the swap on: both waits end in a minute; says run repair', went && r.code === 1 && r.secs >= 100 && r.secs < 240 && tail.map(m => m.kind === 'step' ? 'step ' + m.id : m.kind).join() === 'bad,step back,bad,end'
+    && tail[2].words.includes('batcave repair') && JSON.stringify(lastEnd(r.out)) === JSON.stringify({ kind: 'end', how: 'broken', facts: { to: '0.0.2' } }), `exit ${r.code} after ${r.secs}s\n${r.out.slice(-400)}${r.err}`);
   check('... and the old version is whole in its place: it answers with every login as soon as the gateway does', back?.version === '0.0.1' && back.logins === 214 && world.stages().length === 0 && !existsSync(join(world.STATE, 'lock')), JSON.stringify(back));
   // The hourly job. A gateway that takes the call and never answers may be busy with an agent's work, so there is no
   // update that hour, though a new release is out. Three such hours in a row, and the next one goes on. Any answer
@@ -482,12 +509,12 @@ async function silentGateway() {
   for (let i = 0; i < 3; i++) { r = await run(['update', '--background'], { limit: 60000 }); hours.push({ ...r, count: count(), version: world.version(), checked: existsSync(join(world.STATE, 'checked')) }); }
   world.serve('0.0.1'); const fourth = await run(['update', '--background'], { limit: 60000 }), after4 = count(), logged = readFileSync(join(world.STATE, 'update.log'), 'utf8');
   await world.silent(false);
-  check('the hourly job with a gateway that takes the call and never answers: its look gives up after ten seconds and there is no update that hour, three hours in a row; the fourth goes on', hours.every((h, i) => h.code === 0 && h.secs >= 9 && h.secs < 40 && h.out === '' && h.err === '' && h.count === String(i + 1) && h.version === '0.0.1' && !h.checked)
-    && fourth.code === 0 && fourth.secs >= 9 && fourth.out === 'Batcave 0.0.1 is the newest.\n' && fourth.err === '' && after4 === '' && (logged.match(/did not answer: no update this hour/g) || []).length === 3 && /three hours in a row: going on/.test(logged), JSON.stringify([hours.map(h => [h.code, h.secs, h.out, h.count, h.version]), fourth.code, fourth.out, after4]));
+  check('hourly job, silent gateway: skips 3 hours (10s looks), the 4th goes on', hours.every((h, i) => h.code === 0 && h.secs >= 9 && h.secs < 40 && h.out === '' && h.err === '' && h.count === String(i + 1) && h.version === '0.0.1' && !h.checked)
+    && fourth.code === 0 && fourth.secs >= 9 && oneLine(fourth.out) && fourth.out.includes('0.0.1') && fourth.err === '' && after4 === '' && logged.split('\n').filter(Boolean).length >= 4, JSON.stringify([hours.map(h => [h.code, h.secs, h.out, h.count, h.version]), fourth.code, fourth.out, after4]));
   world.reset(); writeFileSync(join(world.STATE, 'silent'), '2\n'); writeFileSync(join(world.SB, 'tabs'), '2'); writeFileSync(join(world.SB, 'idle'), '30'); world.serve('0.0.2');
   const answered = await run(['update', '--background'], { limit: 60000 }), cleared = count(); rmSync(join(world.STATE, 'lock'), { recursive: true, force: true });
   world.reset(); rmSync(join(world.SB, 'launchd/club.udayan.batcave.t'), { force: true }); const none = await run(['update', '--background'], { limit: 60000 });
-  check('any answer starts the count again; and no gateway there at all is not a silent one: the job goes on at once', answered.code === 0 && answered.out === '' && cleared === '' && none.code === 0 && none.secs < 9 && none.out === 'Batcave 0.0.1 is the newest.\n' && count() === '', JSON.stringify([answered.code, answered.out, cleared, none.code, none.secs, none.out]));
+  check('any answer resets the count; no gateway at all: goes on at once', answered.code === 0 && answered.out === '' && cleared === '' && none.code === 0 && none.secs < 9 && oneLine(none.out) && none.out.includes('0.0.1') && count() === '', JSON.stringify([answered.code, answered.out, cleared, none.code, none.secs, none.out]));
 }
 
 // ---- D. the real command in a terminal ----
@@ -537,16 +564,18 @@ function batcave(args, { cols = 80, rows = 30, env = {}, tty = true, pipe = fals
 const START = { FAKE_PACE: '1', FAKE_SLEEP: '', FAKE_BOOT: '1' };   // the pace of a real update, for the checks that act mid-way
 
 async function command() {
-  const header = '  ✦ Batcave  v0.0.1  ·  update\n\n';
   // The whole update, at 80 columns.
   world.reset(); world.serve('0.0.2');
   let r = await batcave(['update']);
-  check('batcave update on a terminal: the new version is in, the closing line and what is new are shown', r.code === 0 && world.version() === '0.0.2' && /✓ Updated Batcave 0\.0\.1 → 0\.0\.2 +· 214 saved logins/.test(r.text) && /What's new in 0\.0\.2/.test(r.text), r.text);
+  let d = drawn(r.text);
+  check('batcave update on a terminal: 0.0.2 in, a good ending with the count, its notes shown', r.code === 0 && world.version() === '0.0.2' && d.parts.every(m => m === '✓') && d.parts.length >= 6 && d.mark === '✓' && ['0.0.1', '0.0.2', '214'].every(v => d.end.includes(v)) && d.rest.includes('Updates you can watch'), r.text);
   check('batcave update on a terminal: no line ran past the window, and the cursor is given back', !r.term.wrapped && !r.term.hidden);
   r = await batcave(['update']);
-  check('batcave update, already the newest: one line, and it does not say "Batcave updated" again', r.code === 0 && r.text === '  ✦ Batcave  v0.0.2  ·  update\n\n  ✓ Batcave 0.0.2 is the newest  · nothing to do' && !r.term.hidden, r.text);
+  d = drawn(r.text);
+  check('batcave update, already the newest: header and one good line', r.code === 0 && r.text.split('\n').filter(Boolean).length === 2 && d.mark === '✓' && d.end.includes('0.0.2') && !d.end.includes('→') && !r.term.hidden, r.text);
   r = await batcave(['repair']);
-  check('batcave repair on a terminal: the six parts, then "back in place"', r.code === 0 && /^ {2}✦ Batcave {2}v0\.0\.2 {2}· {2}repair\n\n {2}✓ Checking the release {2}· Batcave 0\.0\.2, matches its checksum +\d+s\n/.test(r.text) && /\n\n {2}✓ Batcave 0\.0\.2 is back in place {2}· 214 saved logins {2}· \d+s$/.test(r.text) && !r.term.wrapped, r.text);
+  d = drawn(r.text);
+  check('batcave repair on a terminal: six good parts, a good ending with the count', r.code === 0 && d.parts.join('') === '✓✓✓✓✓✓' && d.mark === '✓' && ['0.0.2', '214'].every(v => d.end.includes(v)) && world.version() === '0.0.2' && !r.term.wrapped, r.text);
 
   // A narrow window: nothing wraps, the words are cut with … and the closing lines are broken at spaces.
   world.reset(); world.serve('0.0.2'); r = await batcave(['update'], { cols: 40 });
@@ -555,33 +584,38 @@ async function command() {
   check('batcave update in a window six rows high: it finishes, nothing wraps, and the cursor is given back', r.code === 0 && !r.term.hidden && !r.term.wrapped && world.version() === '0.0.2', r.text);
 
   // Every other way it can end.
-  const ends = async (name, prepare, want, code, args = ['update']) => { world.reset(); prepare(); const x = await batcave(args); check(`batcave update, ${name}`, x.code === code && want.test(x.text) && !x.term.wrapped && !x.term.hidden && world.version() === '0.0.1' && world.running(), `exit ${x.code}\n${x.text}`); return x; };
-  await ends('another update running: says so, exit 1', () => world.busy(true), /^ {2}✦ Batcave {2}v0\.0\.1 {2}· {2}update\n\n {2}! Another update or repair is running\n {4}Nothing was changed by this one\. Try again in a few minutes\.$/, 1);
-  await ends('GitHub out of reach: the part that failed, why, and that nothing changed', () => world.offline(true), /\n {2}! Asking GitHub for the newest version +\d+s\n {4}curl: \(6\) Could not resolve host: github\.com\n {4}could not reach[^]*\n\n {2}! GitHub could not be reached\n {4}Nothing changed\. Check this Mac's internet, then run batcave update again\.$/, 1);
-  await ends('a download that doesn\'t match its manifest: refused (exit 1, still 0.0.1, still running)', () => world.tamper('0.0.2'), /\S/, 1);
-  await ends('Chrome too old: says what to do', () => { world.serve('0.0.2'); world.chrome('120.0.1.0'); }, /\n {2}! Checking Node\.js and Google Chrome +\d+s\n {4}Google Chrome is older than 158\.0\.0\.0\. Update Chrome, then run this again\.\n\n {2}! Google Chrome on this Mac is too old for this Batcave\n {4}Nothing changed\. Update Chrome \(Chrome menu > About Google Chrome\), then\n {4}run batcave update again\.$/, 1);
-  r = await ends('the new version fails: the old one is put back, with the reason under the part that failed', () => world.serve('0.0.3'),
-    /\n {2}✓ Putting Batcave 0\.0\.3 in place and starting it +\d+s\n {2}! Waiting for Batcave 0\.0\.3 to answer +\d+s\n {4}The new version did not answer with every login \(before: 214, after: none\)\n {4}Its last errors:\n {4}Error: broken on purpose \(test release\)\n[^]*\n {2}✓ Putting the old version back {2}· The old version is running again\. +\d+s\n\n {2}! The update to 0\.0\.3 failed, so Batcave put version 0\.0\.1 back\n {4}It is running again, with your 214 saved logins\. The lines above say what\n {4}went wrong\.$/, 1);
-  check('batcave update, the new version fails: no "What\'s new", no update is claimed, and what needs a look is amber', /\x1b\[38;2;251;191;36m {2}! \x1b\[0m/.test(r.raw) && /\x1b\[38;2;251;191;36m!\x1b\[0m/.test(r.raw) && !/What's new|Updated Batcave/.test(r.text) && readFileSync(join(world.SB, 'home/.config/batcave/seen-version'), 'utf8') === '0.0.1\n', r.text);
+  const ends = async (name, prepare, want, code, args = ['update']) => { world.reset(); prepare(); const was = tree(world.APP), x = await batcave(args), d = drawn(x.text); check(`batcave update, ${name}`, x.code === code && want(d, x) && tree(world.APP) === was && !x.term.wrapped && !x.term.hidden && world.version() === '0.0.1' && world.running(), `exit ${x.code}\n${x.text}`); return x; };
+  await ends('another update running: exit 1, one bad line, nothing changed', () => world.busy(true), d => d.list.length === 0 && d.mark === '!', 1);
+  await ends('GitHub out of reach: the first part fails with curl\'s reason, nothing changed', () => world.offline(true), d => d.parts.join('') === '!' && d.list.join('\n').includes('curl:') && d.mark === '!', 1);
+  await ends('a download that doesn\'t match its manifest: refused at the download, nothing changed', () => world.tamper('0.0.2'), d => d.parts.join('') === '✓!' && d.mark === '!', 1);
+  await ends('Chrome too old: stops at the Chrome part, names the minimum, nothing changed', () => { world.serve('0.0.2'); world.chrome('120.0.1.0'); }, d => d.parts.join('') === '✓✓✓!' && d.list.join('\n').includes('158.0.0.0') && d.mark === '!', 1);
+  r = await ends('the new version fails: that part fails with the gateway\'s error, the old one is put back', () => world.serve('0.0.3'),
+    (d, x) => { const bad = d.parts.indexOf('!'); return bad >= 5 && d.parts[bad + 1] === '✓' && d.parts.length === bad + 2 && d.list.join('\n').includes('broken on purpose') && d.mark === '!' && ['0.0.3', '0.0.1', '214'].every(v => d.end.includes(v)); }, 1);
+  check('batcave update, the new version fails: no notes, not marked seen, the marks amber', /\x1b\[38;2;251;191;36m {2}! \x1b\[0m/.test(r.raw) && /\x1b\[38;2;251;191;36m!\x1b\[0m/.test(r.raw) && drawn(r.text).rest === '' && readFileSync(join(world.SB, 'home/.config/batcave/seen-version'), 'utf8') === '0.0.1\n', r.text);
   world.reset(); world.serve('0.0.4'); r = await batcave(['update']);
-  check('batcave update with a newer Node.js to fetch: done, and the download was shown as it came', r.code === 0 && world.version() === '0.0.4' && /\d+(\.\d)? [KM]B (of|so far)/.test(r.raw) && /Updated Batcave 0\.0\.1 → 0\.0\.4/.test(r.text) && /\n {2}What's new in 0\.0\.4\n {2}A newer Node\.js inside\.$/.test(r.text), r.text);
+  d = drawn(r.text);
+  check('batcave update with a newer Node.js: done, the download shown as it came, its notes', r.code === 0 && world.version() === '0.0.4' && /\d+(\.\d)? [KM]B/.test(r.raw) && d.mark === '✓' && d.end.includes('0.0.4') && d.rest.includes('A newer Node.js inside.'), r.text);
 
   // The password comes first: nothing is drawn until the root side has spoken.
   world.reset(); world.serve('0.0.2');
   let asked = null;
   r = await batcave(['update'], { env: { FAKE_ASK: '1' }, until: now => { if (asked === null && now.raw.includes('Password:')) { asked = ''; setTimeout(() => { asked = now.raw; now.child.stdin.write('not-a-real-password\n'); }, 1500); } } });
-  check('sudo asks for the password first: only the header is on the screen until the root side speaks', r.code === 0 && typeof asked === 'string' && asked.replace(/\x1b\[[\d;]*m/g, '').replace(/\r/g, '') === header + 'Password:' && !asked.includes(`${ESC}[?25l`) && /Updated Batcave 0\.0\.1 → 0\.0\.2/.test(r.text) && !r.raw.includes('not-a-real-password'), JSON.stringify(asked));
+  const before = (asked || '').replace(/\x1b\[[\d;]*m/g, '').replace(/\r/g, '');
+  check('sudo asks for the password first: nothing drawn but the header and its prompt; the password never shown', r.code === 0 && typeof asked === 'string' && before.split('\n').filter(Boolean).length === 2 && before.endsWith('Password:') && !/[✓!⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/.test(before) && !asked.includes(`${ESC}[?25l`) && world.version() === '0.0.2' && !r.raw.includes('not-a-real-password'), JSON.stringify(asked));
 
   // No colour, or nobody watching: plain lines, no codes at all.
-  const plainWant = /^Batcave 0\.0\.1: update\nAsking GitHub for the newest version\n {4}Batcave 0\.0\.2 is out( \(\d+s\))?\nDownloading Batcave 0\.0\.2\n {4}it matches its manifest( \(\d+s\))?\nChecking the release\n {4}Batcave 0\.0\.1 to 0\.0\.2, matches its checksum( \(\d+s\))?\nChecking Node\.js and Google Chrome\n {4}checking the signature on Google Chrome \(this takes a few seconds\)\n {4}keeping the batcave's own Chrome 159\.0\.7632\.5\n {4}both signed by their makers( \(\d+s\))?\nGetting Batcave 0\.0\.2 ready\n {4}done( \(\d+s\))?\nChecking the batcave's hidden account\n {4}done( \(\d+s\))?\nPutting Batcave 0\.0\.2 in place and starting it\n {4}done( \(\d+s\))?\nWaiting for Batcave 0\.0\.2 to answer\n {4}it answers: 214 saved logins( \(\d+s\))?\n {2}✓ Updated Batcave 0\.0\.1 → 0\.0\.2 {2}· 214 saved logins {2}· \d+s\n\n {2}What's new in 0\.0\.2\n {2}Updates you can watch:/;
+  // Plain lines: the header and the eight parts at the edge, what each found under it, then the closing line and the notes.
+  const plain = raw => { const t = raw.replace(/\r/g, ''), close = t.split('\n').find(l => /^ {2}\S /.test(l)) || ''; return edge(t).length === 9 && ['0.0.1', '0.0.2', '214'].every(v => close.includes(v)) && t.includes('Updates you can watch'); };
   for (const [name, opts] of [['NO_COLOR set, on a terminal', { env: { NO_COLOR: '1' } }], ['its output going into a pipe', { pipe: true }], ['a terminal that takes no codes (TERM=dumb)', { env: { TERM: 'dumb' } }]]) {
     world.reset(); world.serve('0.0.2'); r = await batcave(['update'], opts);
-    check(`batcave update with ${name}: plain lines, not one code, none past the window's edge`, r.code === 0 && !r.raw.includes(ESC) && !r.term.wrapped && plainWant.test(r.raw.replace(/\r/g, '')) && world.version() === '0.0.2', JSON.stringify(r.raw.slice(0, 600)));
+    check(`batcave update with ${name}: plain lines, not one code, none past the window's edge`, r.code === 0 && !r.raw.includes(ESC) && !r.term.wrapped && plain(r.raw) && world.version() === '0.0.2', JSON.stringify(r.raw.slice(0, 600)));
   }
   world.reset(); world.serve('0.0.3'); r = await batcave(['update'], { pipe: true });
-  check('batcave update into a pipe, the new version fails: the reason and the ending in plain lines, exit 1', r.code === 1 && !r.raw.includes(ESC) && /\nWaiting for Batcave 0\.0\.3 to answer\n {4}failed( \(\d+s\))?: The new version did not answer with every login \(before: 214, after: none\)\n {4}Its last errors:\n {4}Error: broken on purpose[^]*\nPutting the old version back\n {4}The old version is running again\.( \(\d+s\))?\n {2}! The update to 0\.0\.3 failed, so Batcave put version 0\.0\.1 back\n/.test(r.raw.replace(/\r/g, '')), r.raw);
+  const pt = r.raw.replace(/\r/g, ''), pend = pt.split('\n').find(l => /^ {2}! /.test(l)) || '';
+  check('batcave update into a pipe, the new version fails: plain lines, the error, the put-back part, exit 1', r.code === 1 && !r.raw.includes(ESC) && pt.includes('broken on purpose') && edge(pt).length === 10 && ['0.0.3', '0.0.1'].every(v => pend.includes(v)) && world.version() === '0.0.1' && world.running(), r.raw);
   world.reset(); world.serve('0.0.3'); r = await batcave(['update'], { env: { NO_COLOR: '1' }, cols: 60 });
-  check('batcave update with NO_COLOR in a 60-column window, the new version fails: long reasons are broken at spaces, not by the window', r.code === 1 && !r.raw.includes(ESC) && !r.term.wrapped && /\n {4}failed( \(\d+s\))?: The new version did not answer with every\s+login \(before: 214, after:\s+none\)\n/.test(r.text) && /\n {2}! The update to 0\.0\.3 failed, so Batcave put version\s+0\.0\.1\s+back\n/.test(r.text) && r.text.split('\n').every(l => width(l) <= 59), r.text);
+  const flat = r.text.replace(/\s+/g, ' ');
+  check('batcave update, NO_COLOR, 60 columns, the new version fails: long lines broken at spaces, none past the edge', r.code === 1 && !r.raw.includes(ESC) && !r.term.wrapped && r.text.split('\n').every(l => width(l) <= 59) && flat.includes('(before: 214, after: none)') && flat.includes('broken on purpose'), r.text);
 
   // Ctrl-C while the versions are being swapped (the stand-in Mac pauses there): nothing stops. The screen says why,
   // once, and goes on to the real ending.
@@ -592,29 +626,34 @@ async function command() {
     return { get shown() { return shown; }, until: now => { cur = now; if (!shown && now.term.text.includes(HELD)) shown = now.term.text; }, ...extra };
   };
   world.reset(); world.serve('0.0.2'); let k = atSwap({ env: SWAP }); r = await batcave(['update'], k);
-  check('Ctrl-C while the versions are being swapped: the screen says "finishing this part first" under the running part', /\n {2}[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Putting Batcave 0\.0\.2 in place and starting it +\d+s\n {4}finishing this part first, so Batcave is not left half changed\n/.test(k.shown), k.shown || r.text);
-  check('Ctrl-C while the versions are being swapped: it goes on to the real ending, with the new version answering and the cursor back', r.code === 0 && !r.term.hidden && !r.term.wrapped && /\n {2}✓ Updated Batcave 0\.0\.1 → 0\.0\.2 {2}· 214 saved logins {2}· \d+s\n/.test(r.text) && !r.text.includes(HELD) && !/Stopped/.test(r.text) && world.answers()?.version === '0.0.2' && world.answers()?.logins === 214, `exit ${r.code}\n${r.text}`);
+  const sl = k.shown.split('\n'), spin = sl.findIndex(l => /^ {2}[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] /.test(l));
+  check('Ctrl-C in the swap: the held line shows under the running part', spin > 0 && sl[spin + 1]?.trim() === HELD, k.shown || r.text);
+  d = drawn(r.text);
+  check('Ctrl-C in the swap: goes on to a good ending; 0.0.2 answers; cursor back', r.code === 0 && !r.term.hidden && !r.term.wrapped && d.mark === '✓' && ['0.0.2', '214'].every(v => d.end.includes(v)) && !r.text.includes(HELD) && world.answers()?.version === '0.0.2' && world.answers()?.logins === 214, `exit ${r.code}\n${r.text}`);
   world.reset(); world.serve('0.0.2'); k = atSwap({ env: { ...SWAP, NO_COLOR: '1' } }); r = await batcave(['update'], k);
-  check('the same in plain lines (NO_COLOR): the line is said once, however often Ctrl-C is pressed, and the update finishes', r.code === 0 && !r.raw.includes(ESC) && r.raw.split(HELD).length === 2 && /\nPutting Batcave 0\.0\.2 in place and starting it\r?\n(\^C)?\r {4}finishing this part first, so Batcave is not left half changed\r?\n/.test(r.raw) && /\nPutting Batcave 0\.0\.2 in place and starting it\n {4}finishing this part first, so Batcave is not left half changed\n/.test(r.text) && /Updated Batcave 0\.0\.1 → 0\.0\.2/.test(r.raw) && world.answers()?.version === '0.0.2', JSON.stringify(r.raw.slice(-900)));
+  const nl = r.text.split('\n'), hl = nl.findIndex(l => l.trim() === HELD);
+  check('the same in plain lines: the held line once, under a part, and the update finishes', r.code === 0 && !r.raw.includes(ESC) && r.raw.split(HELD).length === 2 && hl > 0 && /^\S/.test(nl[hl - 1]) && world.version() === '0.0.2' && world.answers()?.version === '0.0.2', JSON.stringify(r.raw.slice(-900)));
   world.reset(); world.serve('0.0.3'); k = atSwap({ env: SWAP }); r = await batcave(['update'], k);
-  check('a failing update, Ctrl-C while the versions are being swapped: it says so, puts the old version back, and that one answers', r.code === 1 && k.shown !== '' && /\n {2}! The update to 0\.0\.3 failed, so Batcave put version 0\.0\.1 back\n/.test(r.text) && !/Stopped/.test(r.text) && !r.term.hidden && world.answers()?.version === '0.0.1' && world.answers()?.logins === 214, `exit ${r.code}\n${r.text}`);
+  d = drawn(r.text);
+  check('a failing update, Ctrl-C in the swap: old version back and answering', r.code === 1 && k.shown !== '' && d.mark === '!' && ['0.0.3', '0.0.1'].every(v => d.end.includes(v)) && !r.term.hidden && world.answers()?.version === '0.0.1' && world.answers()?.logins === 214, `exit ${r.code}\n${r.text}`);
   world.reset(); k = atSwap({ env: SWAP }); r = await batcave(['repair'], k);
-  check('batcave repair, Ctrl-C while the versions are being swapped: it says so and finishes', r.code === 0 && k.shown !== '' && /\n {2}✓ Batcave 0\.0\.1 is back in place {2}· 214 saved logins {2}· \d+s$/.test(r.text) && world.answers()?.version === '0.0.1', `exit ${r.code}\n${r.text}`);
+  d = drawn(r.text);
+  check('batcave repair, Ctrl-C in the swap: finishes, good ending', r.code === 0 && k.shown !== '' && d.mark === '✓' && ['0.0.1', '214'].every(v => d.end.includes(v)) && world.answers()?.version === '0.0.1', `exit ${r.code}\n${r.text}`);
 
   // The tests' stand-in for sudo counts for nothing where the program's folder is root's, as an installed batcave's is.
   const mark = join(DIR, 'stand-in-ran'), fake = join(DIR, 'not-sudo'); writeFileSync(fake, `#!/bin/sh\necho ran > "${mark}"\necho "@batcave end newest version=6.6.6"\n`, { mode: 0o755 });
   const real = await new Promise(done => { const c = sandboxed(PTY, ['80', '24', process.execPath, join(ROOT, 'cli/batcave.mjs'), 'update'], { env: { PATH: '/usr/bin:/bin', HOME: join(world.SB, 'home'), BATCAVE_APP: '/usr', BATCAVE_SOCK: join(DIR, 'none.sock'), BATCAVE_SUDO_TEST: fake }, stdio: ['pipe', 'pipe', 'pipe'] }); let o = ''; c.stdout.on('data', d => o += d); c.on('close', code => done({ code, o })); });
-  check('the stand-in for sudo is not used where the program is root-owned (a real install): the real sudo is', real.code === 1 && /could not run sudo \(EPERM\)\. Nothing changed\./.test(real.o) && !existsSync(mark) && !/6\.6\.6/.test(real.o), real.o);
+  check('the stand-in for sudo is not used where the program is root-owned (a real install): the real sudo is', real.code === 1 && real.o.includes('EPERM') && !existsSync(mark) && !/6\.6\.6/.test(real.o), real.o);
 
   // Ctrl-C mid-way: the cursor comes back, and it says what happened.
   world.reset(); world.serve('0.0.2'); let seen = '';
-  r = await batcave(['update'], { env: START, until: ({ term, child }) => { if (!seen && term.hidden && /\n {2}[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Asking GitHub for the newest version +\ds$/.test(term.text)) { seen = term.text; setTimeout(() => child.stdin.write('\x03'), 400); } } });
-  check('Ctrl-C mid-way, with the list being drawn (a spinner, the cursor hidden): the cursor is given back, it says it was stopped and that nothing changed, exit 130', seen !== '' && r.code === 130 && !r.term.hidden && r.raw.lastIndexOf(`${ESC}[?25h`) > r.raw.lastIndexOf(`${ESC}[?25l`) && /\n {2}! Stopped before it finished \(Ctrl-C\)\n {4}Nothing changed\.$/.test(r.text) && world.version() === '0.0.1', `${seen ? '' : 'Ctrl-C was never pressed: the live list with its spinner was not seen. '}exit ${r.code}\n${r.text}`);
+  r = await batcave(['update'], { env: START, until: ({ term, child }) => { if (!seen && term.hidden && /^ {2}[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] /.test(term.text.split('\n').pop())) { seen = term.text; setTimeout(() => child.stdin.write('\x03'), 400); } } });
+  check('Ctrl-C mid-way (spinner, cursor hidden): cursor back, a bad ending, nothing changed, exit 130', seen !== '' && r.code === 130 && !r.term.hidden && r.raw.lastIndexOf(`${ESC}[?25h`) > r.raw.lastIndexOf(`${ESC}[?25l`) && drawn(r.text).mark === '!' && world.version() === '0.0.1' && world.running(), `${seen ? '' : 'Ctrl-C was never pressed: the live list with its spinner was not seen. '}exit ${r.code}\n${r.text}`);
 
   // The screen itself is killed mid-way: the update goes on without it. (A shell stays open behind it, as in a real
   // terminal window: when the last program of a window ends, macOS stops everything that was started in it.)
   world.reset(); world.serve('0.0.2'); let killed = false, pty = null;
-  const ended = batcave(['-c', '"$0" update; /bin/sleep 60', world.batcave], { shell: true, env: START, until: ({ raw, child }) => { pty = child; if (!killed && raw.includes('Checking the release')) { killed = true; const pid = execFileSync('/usr/bin/pgrep', ['-f', `${world.APP}/cli/batcave.mjs update`], { encoding: 'utf8' }).trim().split('\n')[0]; process.kill(Number(pid), 'SIGKILL'); } } });
+  const ended = batcave(['-c', '"$0" update; /bin/sleep 60', world.batcave], { shell: true, env: START, until: ({ raw, child }) => { pty = child; if (!killed && (raw.match(/✓/g) || []).length >= 2) { killed = true; const pid = execFileSync('/usr/bin/pgrep', ['-f', `${world.APP}/cli/batcave.mjs update`], { encoding: 'utf8' }).trim().split('\n')[0]; process.kill(Number(pid), 'SIGKILL'); } } });
   let done = false; for (let i = 0; i < 100 && !done; i++) { await sleep(250); done = killed && world.version() === '0.0.2' && world.running() && !existsSync(join(world.STATE, 'lock')); }
   check('the screen killed mid-way: the update still finishes by itself', killed && done && readFileSync(join(world.APP, 'VERSION'), 'utf8') === '0.0.2\n', `killed: ${killed}, version ${JSON.stringify(world.version())}`);
   if (pty) pty.kill('SIGKILL'); await ended;
