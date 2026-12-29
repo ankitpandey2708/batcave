@@ -126,7 +126,7 @@ try {
   await call('click', { tab: t, ref: refOf(view, /\[(\d+)\] button "Send"/) }); await sleep(800);
   let got = uploads.filter(u => u.site === 'allowed' && u.path === '/upload');
   check('one page goes into the box and the site receives it byte for byte, under a plain name', tooMany && r.result === 'attached' && got.length === 1 && sha(got[0].bytes) === sha(pdf) && got[0].name === 'pan-card.pdf' && !/ABCDE1234F/.test(got[0].name), `${r.result} ${got[0]?.name} ${got.length}`);
-  check('the plain file waits where only the batcave account can open it', held.length === 1 && (process.platform === 'win32' || modes === '700/700/600'), modes + (process.platform === 'win32' ? ' (modes not checked on Windows: there the folder\'s access list keeps it, CHECKLIST line 20)' : ''));
+  check('the plain file waits where only the batcave account can open it', held.length === 1 && (process.platform === 'win32' || modes === '700/700/600'), modes + (process.platform === 'win32' ? ' (modes not checked on Windows: there the folder\'s access list keeps it, CHECKLIST.md, the service)' : ''));
 
   // 5. Both pages into a box that takes several.
   await call('goto', { tab: t, url: A + '/many' }); view = await call('see', { tab: t });

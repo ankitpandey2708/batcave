@@ -57,7 +57,7 @@ try {
   check('no terminal: batcave list says what to run instead', /run batcave login/.test(alone[0].out));
   // Starting any program is walled off here, so getting as far as Windows' prompt shows as ERR_ACCESS_DENIED.
   // (batcave add --same-as asks the person to type yes first: its own check is below. batcave import reads the file
-  // Chrome exports first, cli/import-csv.mjs: CHECKLIST line 25.)
+  // Chrome exports first, cli/import-csv.mjs: CHECKLIST.md, import.)
   const goes = OWNERS.filter(a => a[2] !== '--same-as' && a[0] !== 'import');
   const person = await Promise.all(goes.map(a => run(a, true))), stuck = goes.filter((a, i) => !ASKED.test(person[i].out)).map(a => a.join(' '));
   check(`a person at a terminal: all ${goes.length} others go on to Windows' administrator prompt`, stuck.length === 0, stuck.join(', '));
@@ -67,8 +67,8 @@ try {
   const sameAs = OWNERS.find(a => a[2] === '--same-as'), [yes, no, enter, none] = await Promise.all([run(sameAs, true, { input: 'yes' }), run(sameAs, true, { input: 'y' }), run(sameAs, true, { input: '' }), run(sameAs, true)]);
   check('batcave add --same-as shows both addresses and goes on to the prompt only after yes is typed', /saved for\s+https:\/\/www\.site\.example\s+on this address too:\s+https:\/\/site\.example\s+Do that only if both addresses belong to the same company\. Type yes to go on: /.test(yes.out) && ASKED.test(yes.out)
     && [no, enter, none].every(r => r.code === 1 && /Nothing was copied and nothing was asked/.test(r.out) && !/could not ask/.test(r.out)), `${yes.code} ${no.code} ${enter.code} ${none.code}: ${yes.out.slice(-80).replace(/\s+/g, ' ')}`);
-  console.log('SKIP  the installer, run again: install.ps1 is the installer\'s (CHECKLIST line 32)');
-  console.log('SKIP  connecting Chrome started by an agent, and its pairing code: CHECKLIST line 28');
+  console.log('SKIP  the installer, run again: install.ps1 is the installer\'s (CHECKLIST.md, install.ps1)');
+  console.log('SKIP  connecting Chrome started by an agent, and its pairing code: CHECKLIST.md, batcave browser chrome');
   const HOWS = [['how'], ['how', SITE, 'google', ME], ['how', SITE, 'off']], asAgent = await Promise.all(HOWS.map(a => run(a))), asOwner = await Promise.all(HOWS.map(a => run(a, true)));
   check('batcave how: a person\'s goes on to the prompt; with no terminal it is an agent\'s note for the batcave, and Windows is not asked', asOwner.every(r => ASKED.test(r.out)) && asAgent.every(r => /gateway not running/.test(r.out) && !/could not ask/.test(r.out)), asAgent[1].out.slice(0, 60));
   const shownFirst = person[goes.findIndex(a => a[1] === '--from')].out, badList = await run(['how', '--from', badWays], true), badWay = await run(['how', SITE, 'magic'], true);
@@ -164,7 +164,7 @@ try {
   check('batcave uninstall: the owner\'s own notes.md is left as it was, byte for byte; what Batcave kept beside it and the guide Batcave installed go; a guide folder that is not Batcave\'s stays; and nothing goes if Windows\' part did not happen',
     cancelled.code === 1 && untouched && removed.code === 0 && readFileSync(join(conf, 'notes.md'), 'utf8') === NOTES && readdirSync(conf).join() === 'notes.md' && !existsSync(join(HOME, '.claude/skills/batcave')) && existsSync(join(HOME, '.codex/skills/batcave/SKILL.md')),
     `cancelled ${cancelled.code}, untouched ${untouched}, removed ${removed.code}, left: ${existsSync(conf) ? readdirSync(conf).join() : 'no folder'}`);
-  console.log('SKIP  what Windows\' part of batcave uninstall removes: setup/apply-win.mjs is the installer\'s (CHECKLIST line 35)');
+  console.log('SKIP  what Windows\' part of batcave uninstall removes: setup/apply-win.mjs is the installer\'s (CHECKLIST.md, updates, repair, uninstall)');
   home(false); const bare = await run(['uninstall'], true, { free: true, more: { BATCAVE_ELEVATE_TEST: yesFake } });
   check('batcave uninstall, the owner kept no notes: the folder goes too', bare.code === 0 && !existsSync(conf), existsSync(conf) ? readdirSync(conf).join() : '');
   const [help, agent] = await Promise.all([run(['help']), run(['status'])]);
