@@ -39,7 +39,7 @@ const SUITES = [
   { name: 'agents', file: 'agents.mjs' },
   ...parts('screen', 'screen.mjs', 3, { needs: ['key'], mac: 'runs the Mac setup scripts (bash, launchd, dscl stand-ins); the Windows first-run screen is CHECKLIST 33' }),
   { name: 'update', file: 'update.mjs', needs: ['key', 'chrome'], mac: 'updates a Mac install (cli/chrome-setup.swift, setup scripts); Windows update is CHECKLIST 34' },
-  { name: 'win-install', file: 'win-install.mjs', needs: ['key', 'chrome', 'nodezip'], winOnly: 'the Windows install (service, access lists, install.ps1); the Mac\'s is screen.mjs and e2e' },
+  { name: 'win-install', file: 'win-install.mjs', needs: ['key', 'chrome', 'nodezip', 'notadmin'], winOnly: 'the Windows install (service, access lists, install.ps1); the Mac\'s is screen.mjs and e2e' },
   { name: 'e2e', file: 'e2e.sh', never: 'the end-to-end install checks need a real install as root, run by hand (test/e2e.sh, e2e-root.sh, e2e-codes.mjs; Windows: CHECKLIST 36)' },
 ];
 
@@ -75,6 +75,8 @@ const chrome = (() => { try { return readdirSync(browsers).some(d => /^chromium-
 // The pinned Node for Windows, as an install takes it (win-install.mjs): NODE_ZIP_DIR names its folder.
 const pin = Object.fromEntries(readFileSync(join(ROOT, 'tools/node.pin'), 'utf8').split('\n').filter(l => /^[A-Z_0-9]+=/.test(l)).map(l => l.split('=')));
 have.nodezip = process.env.NODE_ZIP_DIR && existsSync(join(process.env.NODE_ZIP_DIR, `node-${pin.NODE_VERSION}-win-x64.zip`)) ? true : `needs the pinned Node zip: NODE_ZIP_DIR=<folder with node-${pin.NODE_VERSION}-win-x64.zip>`;
+// win-install checks what an owner who is not an administrator can't do; GitHub's Windows runners are administrators.
+have.notadmin = !WIN || spawnSync('net', ['session'], { stdio: 'ignore', windowsHide: true }).status !== 0 ? true : 'this account is an administrator (as GitHub\'s runners are): the suite checks what an owner who is not one can\'t do (run it on a PC as a normal user)';
 have.chrome = chrome ? true : `no Chrome for Testing in ${browsers} (npx playwright install chromium)`;
 
 // SHARD=i/n (GitHub's runners): this machine runs only every n-th suite, from the i-th, so n machines run them all at once.

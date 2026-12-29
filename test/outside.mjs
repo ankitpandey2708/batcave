@@ -77,7 +77,7 @@ try {
     const { id, webSocketDebuggerUrl } = await (await local('/json/new?' + encodeURIComponent(at('plain') + '/home'))).json(); await sleep(800);
     const ws = new WebSocket(webSocketDebuggerUrl); await new Promise(y => { ws.onopen = y; });
     let text = null;   // the page's words once it has loaded (a slow machine is still on about:blank after the wait above)
-    for (let i = 1; i <= 150 && text == null; i++) { text = await new Promise(y => { ws.onmessage = m => y(JSON.parse(m.data).result?.result?.value); ws.send(JSON.stringify({ id: i, method: 'Runtime.evaluate', params: { expression: LOADED } })); }); if (text == null) await sleep(200); }
+    for (let i = 1; i <= 150 && text == null; i++) { text = await new Promise(y => { ws.onmessage = m => y(JSON.parse(m.data).result?.result?.value); ws.send(JSON.stringify({ id: i, method: 'Runtime.evaluate', params: { expression: LOADED } })); }); if (text == null) { if (i % 25 === 0) ws.send(JSON.stringify({ id: 1000 + i, method: 'Page.navigate', params: { url: at('plain') + '/home' } })); await sleep(200); } }   // a tab opened while Chrome was starting can stay blank: send it again
     ws.close(); await local('/json/close/' + id); return text;
   };
   const own = await pages(), first = await home();

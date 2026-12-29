@@ -56,7 +56,8 @@ if (part(4)) { mkdirSync(PLANTED, { recursive: true }); writeFileSync(join(PLANT
 const stopSite = startSite({ user: USER, pass: PASS, ports, record: posts, totpKey: TOTP_KEY, fileBytes: FILE_BYTES, session: SESSION });
 const gw = spawn('node', [join(ROOT, 'gateway/server.mjs')], { env });
 let gwOut = ''; gw.stdout.on('data', d => gwOut += d); gw.stderr.on('data', d => gwOut += d);
-for (let i = 0; i < 60 && !gwOut.includes('gateway ready'); i++) await sleep(250);
+const SLOWER = Number(process.env.TEST_SLOWER) || 1;   // GitHub's runners: TEST_SLOWER=3
+for (let i = 0; i < 60 * SLOWER && !gwOut.includes('gateway ready'); i++) await sleep(250);
 const admin = (args, input) => execFileSync('node', [join(ROOT, 'cli/batcave-admin.mjs'), ...args], { env, input: input ?? '' }).toString();
 const ownerOut = [];   // what the owner's terminal showed (it may show a code; agents never get it)
 for (const p of [ports.plain, ports.two, ports.spa, ports.trap, ports.show, ports.code, ports.inject, ports.getform, ports.redraw, ports.totp, ports.choose, ports.digits, ports.codeaway, ports.totpwrong, ports.samepage, ports.otherform, ports.ghost, ports.puzzle, ports.box, ports.slide])
@@ -698,7 +699,7 @@ try {
       const ws = new WebSocket(webSocketDebuggerUrl); await new Promise(y => { ws.onopen = y; });
       const ask = (n, method, params = {}) => new Promise(y => { ws.addEventListener('message', m => { const d = JSON.parse(m.data); if (d.id === n) y(d.result); }); ws.send(JSON.stringify({ id: n, method, params })); });
       let text = null;   // the page's words once it has loaded (a slow machine is still on about:blank after the wait above)
-      for (let i = 10; i < 160 && text == null; i++) { text = (await ask(i, 'Runtime.evaluate', { expression: "location.href !== 'about:blank' && document.readyState === 'complete' ? document.body.innerText : null" })).result?.value ?? null; if (text == null) await sleep(200); }
+      for (let i = 10; i < 160 && text == null; i++) { text = (await ask(i, 'Runtime.evaluate', { expression: "location.href !== 'about:blank' && document.readyState === 'complete' ? document.body.innerText : null" })).result?.value ?? null; if (text == null) { if (i % 25 === 0) ask(1000 + i, 'Page.navigate', { url }); await sleep(200); } }   // a tab opened while Chrome was starting can stay blank: send it again
       const { cookies } = await ask(2, 'Storage.getCookies'); ws.close(); await local('/json/close/' + id); return { text, cookies };
     };
     const before = await seen(plain + '/home');
