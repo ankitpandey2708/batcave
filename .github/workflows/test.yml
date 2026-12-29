@@ -1,0 +1,72 @@
+# Every check that needs no administrator (node tools/test.mjs), on Windows and on a Mac, on every push.
+# The Mac: GitHub's macos-26 (Apple silicon, generally available since 26 Feb 2026) has macOS 26 and Xcode 26 with
+# Swift 6, so gateway/batcavekey.swift and cli/chrome-setup.swift build there. It is a virtual Mac: if it has no Secure
+# Enclave, the runner says so and skips the suites that need the batcave's keys (see the job's log).
+# Windows: the key in software (BATCAVEKEY_SOFTWARE=1; a runner's TPM is not the owner's), and the Mac-only suites skipped
+# with their reasons. Chrome for Testing from Playwright, pinned, on both.
+name: test
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:   # a newer push to a branch other than main stops that branch's run in progress
+  group: test-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+env:
+  PLAYWRIGHT_VERSION: 1.66.1   # Chrome for Testing 161 (chromium-1260)
+  TEST_SLOWER: 3               # a runner is slower than the Mac the timed limits were set on (they catch seconds, not ms)
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-26]
+        shard: [1, 2, 3]   # each system's suites on three machines at once (free on a public repo): ~5 min, not 15
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      AT_ONCE: 2   # suites side by side (the Mac runner has 3 cores, Windows 4); more and Chrome starts too slowly
+    steps:
+      - uses: actions/checkout@v4
+      - name: Node, the version in tools/node.pin
+        id: pin
+        shell: bash
+        run: echo "node=$(sed -n 's/^NODE_VERSION=v//p' tools/node.pin)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ steps.pin.outputs.node }}
+      - name: Swift
+        if: runner.os == 'macOS'
+        run: sw_vers && swiftc --version
+      - name: No virus scan of every file Chrome and the tests write (GitHub's throwaway Windows machine only)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Set-MpPreference -DisableRealtimeMonitoring $true
+      - name: Chrome for Testing
+        shell: bash
+        run: npx -y "playwright@$PLAYWRIGHT_VERSION" install chromium
+      - name: The pinned Node zip for Windows, checked against tools/node.pin (test/win-install.mjs installs from it)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          v=$(sed -n 's/^NODE_VERSION=//p' tools/node.pin); sum=$(sed -n 's/^NODE_WIN_X64_SHA256=//p' tools/node.pin)
+          mkdir -p "$RUNNER_TEMP/nodezip"; f="$RUNNER_TEMP/nodezip/node-$v-win-x64.zip"
+          curl -fsSL -o "$f" "https://nodejs.org/dist/$v/node-$v-win-x64.zip"
+          echo "$sum  $f" | sha256sum -c -
+          echo "NODE_ZIP_DIR=$RUNNER_TEMP/nodezip" >> "$GITHUB_ENV"
+      - name: sqlite3 (the gateway tests read Chrome's saved-password file with it; a Mac has it)
+        if: runner.os == 'Windows'
+        run: choco install sqlite -y --no-progress
+      - name: Chrome's first start, before the timed tests (a fresh runner scans a new program on its first run)
+        shell: bash
+        run: |
+          chrome=$(node --input-type=module -e "import { findChrome } from './gateway/browser.mjs'; console.log(findChrome())")
+          echo "$chrome"
+          "$chrome" --headless --no-first-run --user-data-dir="$RUNNER_TEMP/warm" --dump-dom about:blank
+      - name: Tests
+        shell: bash
+        run: node tools/test.mjs
+        env:
+          SHARD: ${{ matrix.shard }}/3

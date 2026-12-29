@@ -1,0 +1,180 @@
+#!/usr/bin/env node
+import { readFileSync } from 'node:fs';
+// The owner's tool, never for agents. It talks to the gateway's owner channel, inside the batcave folder that only
+// the batcave account (and root) can enter. You don't run it directly: `batcave add`, `batcave import`, `batcave 2fa`,
+// `batcave list`, `batcave remove` and `batcave unlock` run it for you as the batcave account, after your Mac password or Touch ID.
+//   import                              JSON lines on stdin: { origin, username, secret[, tag] }
+//   add <origin> <username> [label]     the secret on stdin, never as an argument
+//   same <origin> <saved origin>        the logins saved for one address of a site go in for another address of it too
+//   how [<site> <way> <account|-> ...]  how the owner signs in to sites with no password to save; no arguments lists them
+//   2fa <origin> <username> [off]       the authenticator key on stdin (or off: forget it)
+//   codes [serve <host> <name> | from <host> <name> | stop]   authenticator codes between your Macs (from: pairing code on stdin)
+//   share <origin> <port> | share <origin> off   a site the batcave may hand, signed in, to your browser on that port
+//   browser <port|chrome> [off]         a browser of yours the batcave may sign in to directly
+//   docs add <name> <whose> <until>     the number (one line), then the files as JSON from docs-files.mjs, on stdin
+//   docs open|remove <name> <whose>     open: the document as JSON on stdout, for docs-files.mjs (never a terminal)
+//   docs number <name> <whose>          the number on stdin, never as an argument
+//   docs unnumbered [whose]             the documents with no number saved (of that owner), one a line: name, a tab, whose
+//   remove <origin> <username> | list | unlock | status
+import net from 'node:net';
+import { door, requestSide } from '../gateway/door.mjs';
+import { join } from 'node:path';
+
+const [cmd, origin, username, tag] = process.argv.slice(2);
+const off = cmd === '2fa' && tag === 'off';
+const DIR = process.env.BATCAVE_DIR;
+if (!DIR) { console.error('set BATCAVE_DIR (no default, so nothing is sent to the wrong batcave)'); process.exit(1); }
+if (!['import', 'add', 'same', 'how', '2fa', 'codes', 'share', 'browser', 'docs', 'remove', 'list', 'unlock', 'status'].includes(cmd)) { console.log('usage: batcave-admin import | add <origin> <username> [label] | same <origin> <saved origin> | how [<site> <way> <account|-> ...] | 2fa <origin> <username> [off] | codes [serve <host> <name> | from <host> <name> | stop] | share <origin> <port|off> | browser <port|chrome> [off] | docs add|open|remove|number <name> <whose> [until] | docs unnumbered | docs allow|allow-check <site> <whose> <name>...|off | remove <origin> <username> | list | unlock | status'); process.exit(1); }
+const [action, a1, a2, a3] = ['codes', 'docs'].includes(cmd) ? process.argv.slice(3) : [];
+
+// Names come from Chrome's files, the command line and agents: nothing that moves the cursor, breaks a line, reorders
+// text, shows as blank or can't be seen reaches your terminal, or the window Batcave shows you. The same characters the
+// batcave refuses in a new document's name (UNSEEN in gateway/server.mjs), each shown as a question mark.
+const clean = t => String(t ?? '').replace(/[\p{Cc}\p{Cf}\p{Cn}\p{Co}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800\ufffc]|(?! )\p{Zs}/gu, '?');
+const day = iso => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+// Windows, installed: the owner's pipe must belong to Batcave's own service before anything (a password, a key) goes down
+// it. While the service is stopped, any program could make a pipe of that name and wait. The service's identity comes from
+// APP\config.json, which only administrators can change. A test copy has no config.json there, so nothing is checked.
+if (process.platform === 'win32' && process.env.BATCAVE_APP) {
+  let cfg = null; try { cfg = JSON.parse(readFileSync(join(process.env.BATCAVE_APP, 'config.json'), 'utf8')); } catch {}
+  if (cfg?.serviceSid) {
+    const { pipeOwner } = await import('../gateway/pipes-win.mjs');
+    const owner = pipeOwner(door(join(DIR, 'admin.sock')));
+    if (owner !== cfg.serviceSid) { console.error(`batcave: the gateway's pipe does not belong to Batcave's service${owner ? '' : ' (or Batcave is not running)'}, so nothing was sent. Run batcave repair.`); process.exit(2); }
+  }
+}
+const c = net.createConnection(door(join(DIR, 'admin.sock')));
+const req = requestSide(c);   // what is sent goes through this (Windows: in frames, gateway/door.mjs)
+c.on('error', e => { console.error('cannot reach the batcave gateway: ' + e.message); process.exit(2); });
+const chunks = []; c.on('data', d => chunks.push(d));   // raw bytes, decoded once: a name can span two chunks
+c.on('end', () => {
+  const out = Buffer.concat(chunks).toString('utf8');
+  let r; try { r = JSON.parse(out); } catch { console.error('batcave: no answer from the gateway'); process.exit(1); }
+  if (r.error) { console.error('batcave: ' + clean(r.error)); process.exit(1); }
+  const n = (k, one) => `${k} ${one}${k === 1 ? '' : 's'}`;
+  if (cmd === 'list') {
+    if (!r.logins.length) console.log('No saved logins yet. batcave add or batcave import puts some in.');
+    const logins = r.logins.filter(e => !e.keyOnly), keys = r.logins.filter(e => e.shared);
+    for (const e of logins.sort((a, b) => a.site.localeCompare(b.site))) console.log(`${clean(e.site)}  ${clean(e.username)}${e.label ? '  [' + clean(e.label) + ']' : ''}${e.twoStep ? '  + authenticator code' : e.fromOther ? '  + authenticator code from ' + clean(e.fromOther) : ''}`);
+    if (logins.length) console.log(`\n${n(logins.length, 'login')}. Passwords are never shown.`);
+    if (keys.length) {
+      console.log(`\nAuthenticator keys this computer shares with your other computers:`);
+      for (const e of keys.sort((a, b) => a.site.localeCompare(b.site))) console.log(`${clean(e.site)}  ${clean(e.username)}`);
+    }
+  }
+  else if (cmd === 'import') console.log(`Saved ${n(r.imported, 'login')} from ${n(r.sites, 'site')}${r.skipped ? ` (${r.skipped} skipped)` : ''}.`);
+  else if (cmd === 'add') console.log(r.imported === 1 ? `Saved. Agents can now sign in to ${clean(origin)} as ${clean(username)}.` : 'Not saved: give the site as https://host, and a username.');
+  else if (cmd === 'same') console.log(`Copied ${n(r.copied, 'login')} from ${clean(r.from)} to ${clean(r.to)}: agents can now sign in on ${clean(r.to)} too. An authenticator key stays with the address it was saved for (batcave 2fa adds it here).`);
+  else if (cmd === 'how' && r.how) {
+    if (!r.how.length) console.log('Nothing yet. Tell Batcave how you sign in to a site that has no password to save:\n  batcave how https://site.example google you@example.com\nThe ways: password, google, github, apple, microsoft, email, phone, owner (only you can), none (no account there).');
+    for (const h of r.how.sort((a, b) => a.origin.localeCompare(b.origin))) console.log(`${clean(h.origin)}  ${clean(h.how)}${h.account ? '  ' + clean(h.account) : ''}${h.by === 'agent' ? `   (an agent's note, ${day(h.set)}: not confirmed by you)` : ''}`);
+    if (r.how.length) console.log(`\n${n(r.how.length, 'site')}. Your agents hear this when they run batcave login there. To confirm or correct an agent's note, say it yourself: batcave how <site> <way> [account]. Forget one with: batcave how <site> off`);
+  }
+  else if (cmd === 'how') console.log([r.saved ? `Saved how you sign in to ${n(r.saved, 'site')}: your agents hear it when they run batcave login there.` : '', r.forgotten ? `Forgot ${n(r.forgotten, 'site')}.` : ''].filter(Boolean).join(' ') || 'Nothing changed.');
+  else if (cmd === 'remove') console.log(r.removed ? `Removed ${clean(username)} on ${clean(origin)}.` : `No saved login for ${clean(username)} on ${clean(origin)}.`);
+  else if (cmd === '2fa' && off) console.log(r.removed ? `Batcave no longer types authenticator codes for ${clean(username)} on ${clean(origin)}.` : `No authenticator key was saved for ${clean(username)} on ${clean(origin)}.`);
+  else if (cmd === '2fa') console.log((r.shared ? `Saved here, for your other computers: when ${clean(origin)} asks ${clean(username)} for a code there, Batcave gets it from this computer.\n`
+    : `Saved. When ${clean(origin)} asks ${clean(username)} for a code, Batcave types it.\n`)
+    + `If the site asks for a code to finish turning it on, type ${r.code.replace(/^(\d{3})(\d+)$/, '$1 $2')} (good for ${r.left} more seconds).`);
+  else if (cmd === 'share' && username === 'off') console.log(r.stopped ? `Batcave no longer hands ${clean(r.origin)} to another browser. What it handed over before stays signed in there: sign out in that browser to end it.` : `${clean(r.origin)} was not shared.`);
+  else if (cmd === 'share') console.log(`Batcave can now hand ${clean(r.allowed)}, signed in, to your browser on port ${r.port}. Its sub-sites may come along. Anything that can drive that browser is then signed in there as you. Stop it with: batcave share ${clean(r.allowed)} off`);
+  else if (cmd === 'browser' && origin === 'chrome' && username === 'off') console.log(r.stopped ? 'Batcave no longer signs in inside your Chrome. You can remove the add-on at chrome://extensions. Sites already signed in there stay signed in.' : 'Your Chrome was not connected.');
+  else if (cmd === 'browser' && origin === 'chrome') console.log(['Connect your Chrome to Batcave (once):',
+    '  1. In Chrome, open chrome://extensions and switch on Developer mode (top right).',
+    `  2. Press Load unpacked and choose this folder: ${join(process.env.BATCAVE_APP || join(import.meta.dirname, '..'), 'addon')}`,
+    `  3. Type this code on the page that opens (good for 10 minutes): ${r.pairing}`,
+    '', 'After that Batcave can sign in inside your Chrome when an agent asks. A program or add-on that can read your Chrome pages could read a password while Batcave types it there. Google, money, government and email or cloud accounts never go there, and neither does a password Batcave also holds for one of them. Stop it with: batcave browser chrome off'].join('\n'));
+  else if (cmd === 'browser' && username === 'off') console.log(r.stopped ? `Batcave no longer signs in inside your browser on port ${clean(r.port)}. Sites already signed in there stay signed in.` : `Port ${clean(r.port)} was not allowed.`);
+  else if (cmd === 'browser') console.log(`Batcave can now sign in inside your browser on port ${r.allowed}, when an agent asks. Anything that can drive that browser could read a password while Batcave types it there. Google, money, government and email or cloud accounts never go there, and neither does a password Batcave also holds for one of them. Stop it with: batcave browser ${r.allowed} off`);
+  else if (cmd === 'unlock') console.log('The batcave is open again.');
+  else if (cmd === 'codes') console.log(codesText(r));
+  else if (cmd === 'docs' && action === 'open') return process.stdout.write(out, () => process.exit(0));   // to docs-files.mjs (a pipe: wait until it is all out)
+  else if (cmd === 'docs' && action === 'add') console.log(`${r.replaced ? 'Replaced' : 'Saved'} ${clean(a1)}${a2 && a2 !== 'me' && a2 !== '-' ? ' for ' + clean(a2) : ''}: ${n(r.files, 'file')}${r.number ? ' and its number' : ''}, sealed in the batcave. Open it with: batcave docs open "${clean(a1)}"${a2 && a2 !== 'me' && a2 !== '-' ? ' --for "' + clean(a2) + '"' : ''}${r.kept_number ? `\nIt keeps the number saved for it before. If the number is new too: batcave docs number "${clean(a1)}"${a2 && a2 !== 'me' && a2 !== '-' ? ' --for "' + clean(a2) + '"' : ''}` : ''}`);   // a command ends its line: a full stop after it would be copied into the name
+  else if (cmd === 'docs' && action === 'number') console.log(`${r.changed ? 'Changed' : 'Saved'} the number on ${clean(r.name)}${r.whose ? ' for ' + clean(r.whose) : ''}, sealed in the batcave. Agents never get it from Batcave: it types the number into a form for them, on a site you allowed for this document. `
+    + (r.sites.length ? `Allowed now: ${r.sites.map(clean).join(', ')}` : `None is allowed yet: batcave docs allow https://site.example "${clean(r.name)}"`))
+  // One a line, for batcave-root.sh to read: a name holds no tab and no line break.
+  else if (cmd === 'docs' && action === 'unnumbered') { if (r.documents.length) console.log(r.documents.map(d => `${d.name}\t${d.whose || 'me'}`).join('\n')); }
+  // For batcave-root.sh, to show the owner: the site, then each document as it would be saved, with whose it is. One a line.
+  else if (cmd === 'docs' && action === 'allow-check') console.log([r.allowed, ...r.documents.map((d, i) => `${clean(d)}  (${r.whose[i] ? clean(r.whose[i]) : 'yours'})`)].join('\n'));
+  else if (cmd === 'docs' && action === 'allow') console.log(r.documents
+    ? `Agents can now upload ${r.documents.map(d => '"' + clean(d) + '"').join(', ')} on ${clean(r.allowed)}, and have Batcave type ${r.documents.length > 1 ? 'their numbers' : 'its number'} into a form there. They never get the file or the number from Batcave. What that site shows back afterwards, an agent on it can read. Stop it with: batcave docs allow ${clean(r.allowed)} off`
+      + (r.no_number?.length ? `\nNo number is saved yet for ${r.no_number.map(d => '"' + clean(d) + '"').join(', ')}. Save ${r.no_number.length > 1 ? 'them' : 'it'} with: batcave docs number` : '')
+      + (r.number_by_agent?.length ? `\nThe number on ${r.number_by_agent.map(d => '"' + clean(d) + '"').join(', ')} was saved by an agent, not typed by you. Check it with batcave docs open, or type it yourself with batcave docs number "<name>"` : '')
+    : r.stopped ? `No document goes to ${clean(r.origin)} any more (${n(r.stopped, 'document')} stopped).` : `No document was allowed on ${clean(r.origin)}.`);
+  else if (cmd === 'docs' && action === 'remove') console.log(`Removed ${clean(r.name)}${r.whose ? ' for ' + clean(r.whose) : ''} from the batcave.`);
+  else console.log(out.trim());
+  process.exit(0);
+});
+c.on('connect', async () => {
+  const rest = process.argv.slice(3);   // batcave how: site, way, account (or -), again and again
+  req.write(JSON.stringify(cmd === 'remove' ? { cmd, origin, username } : cmd === 'same' ? { cmd, origin, from: username }
+    : cmd === 'how' ? (rest.length ? { cmd, entries: Array.from({ length: Math.ceil(rest.length / 3) }, (_, i) => ({ site: rest[3 * i], how: rest[3 * i + 1], account: rest[3 * i + 2] })) } : { cmd }) : cmd === '2fa' ? { cmd, origin, username, off }
+    : cmd === 'share' ? (username === 'off' ? { cmd, origin, off: true } : { cmd, origin, port: username })
+    : cmd === 'browser' ? { cmd, where: origin, off: username === 'off' }
+    : cmd === 'codes' ? (['serve', 'from'].includes(action) ? { cmd, action, host: a1, name: a2 } : { cmd, action })
+    : cmd === 'docs' && ['allow', 'allow-check'].includes(action) ? { asked: process.env.BATCAVE_ASKED === '1' || undefined, ...(a3 === 'off' && process.argv.length === 7 ? { cmd, action, site: a1, off: true } : { cmd, action, site: a1, whose: a2, names: process.argv.slice(6) }) }
+    : cmd === 'docs' && action === 'unnumbered' ? { cmd, action, whose: a1 }
+    : cmd === 'docs' ? { cmd, action, name: a1, whose: a2, until: a3 && a3 !== '-' ? a3 : '' }
+    : { cmd: cmd === 'add' ? 'import' : cmd }) + '\n');
+  if (cmd === 'import') { for await (const chunk of process.stdin) req.write(chunk); }
+  if (cmd === 'add') {
+    let ok = false; try { ok = new URL(origin).origin === origin; } catch {}
+    if (!ok || !username) { console.error('add <site exactly as https://host[:port]> <username> [label]'); process.exit(1); }
+    let secret = ''; for await (const chunk of process.stdin) secret += chunk;
+    if (!secret) { console.error('no password given'); process.exit(1); }
+    req.write(JSON.stringify({ origin, username, tag, secret }) + '\n');
+  }
+  if (cmd === 'docs' && action === 'add') {
+    // First line: the number (or an empty line). The rest: { files } from docs-files.mjs read, as the owner.
+    const chunks = []; for await (const chunk of process.stdin) chunks.push(chunk);
+    const all = Buffer.concat(chunks).toString('utf8'); const nl = all.indexOf('\n');
+    let files = null; try { files = JSON.parse(all.slice(nl + 1)).files; } catch {}
+    if (nl < 0 || !Array.isArray(files)) { console.error('batcave: no files came through, so nothing was saved'); process.exit(1); }
+    req.write(JSON.stringify({ number: all.slice(0, nl).trim(), files }) + '\n');
+  }
+  if (cmd === 'docs' && action === 'number') {
+    let number = ''; for await (const chunk of process.stdin) number += chunk;
+    req.write(JSON.stringify({ number: number.trim() }) + '\n');
+  }
+  if (cmd === 'codes' && action === 'from') {
+    let code = ''; for await (const chunk of process.stdin) code += chunk;
+    req.write(JSON.stringify({ code: code.trim() }) + '\n');
+  }
+  if (cmd === '2fa' && !off) {
+    let key = ''; for await (const chunk of process.stdin) key += chunk;
+    if (!key.trim()) { console.error('no key given'); process.exit(1); }
+    req.write(JSON.stringify({ key }) + '\n');
+  }
+  req.end();
+});
+
+// What `batcave codes` says, for each of its four forms.
+function codesText(r) {
+  const time = iso => { try { return new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); } catch { return '?'; } };
+  if (action === 'serve') return [
+    'This computer now keeps authenticator keys for your other computers, over Tailscale.',
+    '', 'On the computer your agents use, run:', `  batcave codes from ${clean(r.host)}`,
+    'and type this pairing code when it asks (it works once, in the next 10 minutes):', `  ${clean(r.pairing)}`,
+    '', r.keys ? `This computer already shares ${r.keys} key${r.keys === 1 ? '' : 's'}. Add more with:` : 'Then save each site\'s key on this computer:',
+    '  batcave 2fa https://site.example you@example.com',
+    'Keys you save here from now on are the ones your other computers can get codes for.'].join('\n');
+  if (action === 'from') return `Paired with ${clean(r.paired)}. ` + (r.error ? `It did not answer yet: ${clean(r.error)}`
+    : `It keeps ${r.keys} authenticator key${r.keys === 1 ? '' : 's'} for this computer: when one of those sites asks for a code, Batcave gets it from there.`)
+    + '\nStop it any time with: batcave codes stop (here, or on the other computer).';
+  if (action === 'stop') {
+    const out = [];
+    if (r.served) out.push(r.kept_for.length ? `This computer no longer gives codes to ${r.kept_for.map(clean).join(', ')}.` : 'This computer no longer keeps keys for another computer.',
+      'The keys saved here stay; batcave 2fa <site> <you@…> off removes one.');
+    if (r.from) out.push(`This computer no longer gets codes from ${clean(r.from)}.`);
+    return out.length ? out.join('\n') : 'Codes between your computers were already off.';
+  }
+  const out = [];
+  if (r.keeps) {
+    const k = r.keeps;
+    out.push(`This computer shares ${k.keys} authenticator key${k.keys === 1 ? '' : 's'} with ${k.macs.length ? k.macs.map(m => `${clean(m.name)} (${clean(m.ip)}, paired ${day(m.added)}, ${m.codes_today} code${m.codes_today === 1 ? '' : 's'} given today)`).join(', ') : 'no Mac yet'}.`);
+    if (k.pairing_open_minutes) out.push(`A pairing code is open for ${k.pairing_open_minutes} more minute${k.pairing_open_minutes === 1 ? '' : 's'}.`);
+    if (!k.listening) out.push(`It is not reachable right now (${clean(k.host)}): is Tailscale on?`);
+  }
+  if (r.from) out.push(`This computer gets codes from ${clean(r.from.name)} (${clean(r.from.host)}): ${r.from.keys} key${r.from.keys === 1 ? '' : 's'}` + (r.from.error ? `. Not answering: ${clean(r.from.error)}` : `, checked ${time(r.from.synced)}.`));
+  return out.length ? out.join('\n') : 'Codes between your computers are off.\nOn the computer that should keep the keys: batcave codes serve';
+}

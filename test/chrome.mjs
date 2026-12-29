@@ -1,0 +1,398 @@
+// batcave browser chrome: signing in inside the owner's Chrome through the add-on, against a fake website on this Mac. Its
+// own batcave, browser and ports, so it can run next to the other checks. Exits non-zero if any check fails.
+//   TEST_DIR=<empty scratch folder> node test/chrome.mjs       SHOTS=<folder> also saves pictures of the add-on's page
+//   CHROME=<path of a Google Chrome> runs them in that one, in a profile of its own and out of sight.
+//   PART=1 to 7 runs one part of it, with its own ports, so all seven can run side by side (tools/test.sh does).
+//   Part 7 is batcave fill in=chrome: a document's number typed into the box that has the cursor, on a page that is open there.
+import { spawn, execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import net from 'node:net';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { findChrome } from '../gateway/browser.mjs';
+import { ADDON_ID, ChromeLine, chromeLogin } from '../gateway/chrome.mjs';
+import { frame, reader } from '../gateway/ws.mjs';
+import { lineKeys, newSide, random, seal } from '../addon/link.mjs';
+import { startSite } from './site.mjs';
+import { startForms } from './forms.mjs';
+import { door } from '../gateway/door.mjs';   // a socket path, or its named pipe on Windows
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const DIR = process.env.TEST_DIR; if (!DIR) { console.error('set TEST_DIR'); process.exit(2); }
+const USER = 'test-user@example.com', PASS = randomBytes(15).toString('base64url') + '!Aa1', SHARED = randomBytes(15).toString('base64url') + '!Bb2';
+const PART = process.env.PART || '', part = n => !PART || PART === String(n), port = n => 14000 + 40 * Number(PART) + n;
+const names = ['plain', 'two', 'spa', 'trap', 'show', 'frame', 'code', 'inject', 'getform', 'redraw', 'totp', 'choose', 'digits', 'codeaway', 'totpwrong', 'samepage', 'otherform', 'ghost', 'puzzle', 'box', 'slide'];
+const ports = Object.fromEntries(names.map((n, i) => [n, port(i)])), LINE = port(30), DEBUG = port(31);
+const B32 = n => [...randomBytes(n)].map(b => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[b & 31]).join('');
+const TOTP_KEY = B32(32), SESSION = randomBytes(24).toString('hex'), SOCK = join(homedir(), `.avtc-${process.pid}.sock`);
+const env = { ...process.env, BATCAVE_DIR: DIR, BATCAVE_SOCK: SOCK, BATCAVE_ALLOW_HTTP_LOCAL: '1', BATCAVE_CODES_PORT: String(port(32)), BATCAVE_CHROME_PORT: String(LINE) };
+const NUMBERS = [];   // the made-up document numbers of part 7: none may turn up in a reply, the log or the gateway's output
+const posts = [], replies = [], results = [], sleep = ms => new Promise(r => setTimeout(r, ms)), at = n => `http://127.0.0.1:${ports[n]}`;
+const check = (name, pass, detail = '') => { results.push(!!pass); console.log((pass ? 'PASS ' : 'FAIL ') + name + (detail ? '  ' + detail : '')); };
+const until = async (f, ms = 8000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(150)) { const v = await f(); if (v) return v; } return null; };
+const call = (cmd, args = {}) => new Promise((resolve, reject) => {
+  const c = net.createConnection(door(SOCK), () => c.write(JSON.stringify({ cmd, caller: 'test', ...args }) + '\n'));
+  let out = ''; c.on('data', d => out += d); c.on('end', () => { replies.push(out); try { resolve(JSON.parse(out)); } catch (e) { reject(e); } }); c.on('error', reject);
+});
+const admin = (args, input = '') => { try { return execFileSync('node', [join(ROOT, 'cli/batcave-admin.mjs'), ...args], { env, input, stdio: ['pipe', 'pipe', 'pipe'] }).toString(); } catch (e) { return 'NO ' + e.stderr; } };
+const signIn = (n, more = {}) => call('login', { in: 'chrome', url: at(n) + '/', ...more });
+// Who listens on a TCP port (of one process, if pid is given): lsof on a Mac, netstat on Windows. '' if nobody.
+const listening = (p, pid) => {
+  if (process.platform !== 'win32') { try { return execFileSync('lsof', ['-nP', ...(pid ? ['-a'] : []), '-iTCP:' + p, '-sTCP:LISTEN', ...(pid ? ['-p', String(pid)] : [])]).toString(); } catch { return ''; } }
+  return execFileSync('netstat', ['-ano', '-p', 'TCP']).toString().split(/\r?\n/).map(l => l.trim().split(/\s+/))
+    .filter(f => f[3] === 'LISTENING' && f[1].endsWith(':' + p) && (!pid || f[4] === String(pid))).map(f => f.join(' ')).join('\n');
+};
+const codeIn = out => (out.match(/[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}/) || [])[0];
+
+mkdirSync(DIR, { recursive: true, mode: 0o700 });
+const stopSite = startSite({ user: USER, pass: PASS, ports, record: posts, totpKey: TOTP_KEY, fileBytes: Buffer.from('%PDF-1.4\n'), session: SESSION });
+let gw, gwOut = '', br = null;
+const startGateway = async () => {
+  gw = spawn('node', [join(ROOT, 'gateway/server.mjs')], { env }); let mine = '';
+  for (const s of [gw.stdout, gw.stderr]) s.on('data', d => { mine += d; gwOut += d; });
+  if (!(await until(() => mine.includes('gateway ready') || gw.exitCode !== null, 90000)) || gw.exitCode !== null) throw new Error('the gateway did not start in 90 seconds. It said: ' + (mine || 'nothing') + (gw.exitCode === null ? '' : ' (it stopped, ' + gw.exitCode + ')'));
+};
+const newHour = async (tries = []) => { gw.kill('SIGTERM'); await new Promise(y => gw.on('exit', y)); rmSync(join(DIR, 'caps.json'), { force: true }); if (tries.length) writeFileSync(join(DIR, 'caps.json'), JSON.stringify(tries)); await startGateway(); };
+
+try {
+  await startGateway();
+  for (const n of ['plain', 'two', 'spa', 'trap', 'show', 'code', 'getform', 'inject', 'totp', 'digits', 'samepage', 'slide', 'ghost', 'choose', 'otherform']) admin(['add', at(n), USER], PASS);
+  for (const n of ['totp', 'digits', 'samepage', 'choose', 'otherform']) admin(['2fa', at(n), USER], TOTP_KEY);
+
+  if (part(1)) {
+  // The gateway's end of the line by itself, with a program on this Mac that means harm at the other.
+  const dir = join(DIR, 'line'), secret = random(32), said = []; let opened = 0; mkdirSync(dir); writeFileSync(join(dir, 'chrome.json'), '{"paired":"now"}');
+  const taken = net.createServer(); await new Promise(y => taken.listen(port(33), '127.0.0.1', y));
+  const line = new ChromeLine({ dir, port: port(33), log: x => said.push(x), store: { unseal: async () => { opened++; await sleep(50); return secret; }, seal: async () => {}, unsealDel: async () => {} } }); line.start(); await sleep(300);
+  const dial = () => new Promise(y => { const got = [], wake = []; const s = net.createConnection(port(33), '127.0.0.1', () => s.write(`GET / HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${randomBytes(16).toString('base64')}\r\nOrigin: chrome-extension://${ADDON_ID}\r\n\r\n`));
+    const hear = reader({ max: 1 << 20, flood: 1 << 24, masked: false, end: () => {}, hear: t => wake.length ? wake.shift()(t) : got.push(t) }); let head = '';
+    s.on('error', () => {}); s.on('close', () => { while (wake.length) wake.shift()(null); }); s.on('data', d => { if (head === null) return hear(d); head += d.toString('latin1'); const i = head.indexOf('\r\n\r\n'); if (i < 0) return; const rest = Buffer.from(head.slice(i + 4), 'latin1'); head = null; y({ s, say: t => s.write(frame(t, true)), next: () => got.length ? Promise.resolve(got.shift()) : new Promise(z => wake.push(z)) }); if (rest.length) hear(rest); }); setTimeout(() => y(null), 4000); });
+  const addon = async () => { const c = await dial(), nonce = random(18); c.say(JSON.stringify({ hello: nonce })); const { hello } = JSON.parse(await c.next()); c.line = await lineKeys(secret, nonce, hello, 'addon'); return c; };
+  taken.close(); const heard = await until(() => line.server, 9000); check('a port another program held at the start is taken up once it is free', !!heard);
+  const many = await Promise.all(Array.from({ length: 30 }, async () => { const c = await dial(); c.say(JSON.stringify({ hello: random(18) })); return c.next(); }));
+  check('a program saying hello over and over costs one look at the sealed secret', many.every(Boolean) && opened === 1, `${many.filter(Boolean).length} hellos, ${opened} looks`);
+  for (let i = 0; i < 40; i++) dial(); await sleep(300); let c = await addon(); c.say(await seal(c.line, { beat: 1 }));
+  check('someone holding every waiting place does not keep the add-on out', !!(await until(() => line.up, 3000)));
+  c.s.end(); check('a line whose other end hangs up without a word is down', !!(await until(() => !line.up, 2000)));
+  c = await addon(); c.s.write(frame(await seal(c.line, { beat: 1 }), true)); c.s.destroy(); await sleep(400); check('so is one that says a last word and goes', !line.up);
+  await line.pair(); c = await dial(); c.say(JSON.stringify({ pair: (await newSide()).pub })); await c.next(); const t0 = Date.now(); c.s.write(Buffer.concat(Array(20000).fill(frame('{"proof":"no"}', true)))); await sleep(600);
+  check('wrong codes in a flood leave one line in the log', said.length === 1, `${said.length} lines in ${Date.now() - t0} ms`);
+  await line.stop();
+
+  // The words the add-on looks for are the gateway's own.
+  const wordsIn = f => Object.fromEntries([...readFileSync(join(ROOT, f), 'utf8').matchAll(/const (CODE_HINT|ASKS_CODE|SENT_CODE|BY_APP|PHONE_TAP|SIGNING_IN) = (\/.*?\/i);/g)].map(m => [m[1], m[2]]));
+  const a = wordsIn('gateway/fill.mjs'), b = wordsIn('addon/page.js');
+  check('the add-on and the gateway look for the same words', Object.keys(a).length === 6 && JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort()));
+
+  // Windows' batcave browser chrome (cli/chrome-win.mjs): the clicks are the owner's, and an agent never gets the code.
+  const { connect } = await import('../cli/chrome-win.mjs');
+  const quiet = async f => { const was = [console.log, console.error, process.stdout.write], said = []; console.log = console.error = (...x) => said.push(x.join(' ')); process.stdout.write = x => said.push(String(x));
+    try { return [await f(), said.join('\n')]; } finally { [console.log, console.error, process.stdout.write] = was; } };
+  const owner = []; const asOwner = args => { owner.push(args); return { status: 0, out: 'Connect your Chrome to Batcave (once):\n  3. Type this code on the page that opens (good for 10 minutes): ABCD-EFGH-JKLM\n' }; };
+  const [agentCode, agentSaid] = await quiet(() => connect({ asked: true, line: async () => null, soon: async () => false, asOwner, inTerminal: () => false })), agentAsked = owner.length;
+  const [ownCode, ownSaid] = await quiet(() => connect({ asked: false, line: async () => null, soon: async () => true, asOwner, inTerminal: () => true }));
+  check('Windows: an agent asking is told to have the owner run it in their terminal, and no code is made', agentCode === 1 && agentAsked === 0 && /their own terminal/.test(agentSaid) && !/ABCD/.test(agentSaid));
+  check('Windows: in the owner\'s terminal the steps and code are shown, and it waits for Chrome', ownCode === 0 && owner.length === 1 && /ABCD-EFGH-JKLM/.test(ownSaid) && /Developer mode has to stay on/.test(ownSaid) && /is connected to Batcave/.test(ownSaid));
+  }
+
+  const profile = join(DIR, 'chrome'); mkdirSync(profile);
+  // Google Chrome itself takes no add-on from the command line, only over its private pipe.
+  const real = process.env.CHROME, addon = join(ROOT, 'addon');
+  br = spawn(real || process.env.BATCAVE_CHROME || findChrome(), [`--user-data-dir=${profile}`, `--remote-debugging-port=${DEBUG}`, '--headless', '--use-mock-keychain', '--password-store=basic', '--no-first-run', ...(real ? ['--remote-debugging-pipe', '--enable-unsafe-extension-debugging'] : [`--disable-extensions-except=${addon}`, `--load-extension=${addon}`]), 'about:blank'], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+  if (real) { br.stdio[4].on('data', d => /error/.test(d) && console.log(String(d))); br.stdio[3].write(JSON.stringify({ id: 1, method: 'Extensions.loadUnpacked', params: { path: addon } }) + '\0'); }
+  const local = p => fetch(`http://127.0.0.1:${DEBUG}${p}`, { method: p.startsWith('/json/new') ? 'PUT' : 'GET' });
+  await until(() => local('/json/version').catch(() => null), 15000);
+  const list = async () => (await (await local('/json/list')).json());
+  const sites = async () => (await list()).filter(p => p.type === 'page' && p.url.startsWith('http')).map(p => p.url);
+  // Runs something in one page or worker of that browser, as a person at it could.
+  const inTab = async (target, steps) => {
+    const ws = new WebSocket(target.webSocketDebuggerUrl); await new Promise(y => { ws.onopen = y; }); let n = 0;
+    const send = (method, params = {}) => new Promise(y => { const id = ++n, hear = m => { const d = JSON.parse(m.data); if (d.id === id) { ws.removeEventListener('message', hear); y(d.result ?? d); } }; ws.addEventListener('message', hear); ws.send(JSON.stringify({ id, method, params })); });
+    const js = async expression => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true })).result?.value;
+    try { return await steps(js, send); } finally { ws.close(); }
+  };
+  const worker = await until(async () => (await list()).find(t => t.type === 'service_worker' && t.url.includes(ADDON_ID)), 15000);
+  check('the add-on loads, under the name the gateway expects', !!worker, worker?.url);
+  // The worker may still be starting: ask again until the add-on holds the port.
+  await until(() => inTab(worker, async js => (await js(`chrome.storage?.local.set({ port: ${LINE} }).then(() => chrome.storage.local.get('port')).then(x => x.port)`)) === LINE), 10000);
+  const opened = await until(async () => (await list()).find(t => t.type === 'page' && t.url.endsWith('/connect.html')), 6000);
+  check('its page opens by itself the first time', !!opened);
+  await until(() => inTab(opened, js => js(`document.readyState === 'complete'`)));
+  // While act runs, every new tab behaves as the one in front: it gets focus, which a page can react to.
+  const inFront = async act => {
+    const ws = new WebSocket((await (await local('/json/version')).json()).webSocketDebuggerUrl); await new Promise(y => { ws.onopen = y; }); let n = 0;
+    const send = (method, params, sessionId) => ws.send(JSON.stringify({ id: ++n, method, params, sessionId }));
+    ws.onmessage = m => { const d = JSON.parse(m.data); if (d.method === 'Target.attachedToTarget') { send('Emulation.setFocusEmulationEnabled', { enabled: true }, d.params.sessionId); send('Runtime.runIfWaitingForDebugger', {}, d.params.sessionId); } };
+    send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
+    try { return await act(); } finally { ws.close(); }
+  };
+  const type = code => inTab(opened, async js => { await js(`document.getElementById('code').value = ${JSON.stringify(code)}; document.getElementById('form').requestSubmit(); 0`); await sleep(300); return until(() => js(`(t => t && t !== 'Connecting…' ? t : document.getElementById('form').hidden && document.getElementById('title').textContent)(document.getElementById('said').textContent)`)); });
+  const shot = async (name, prep = '0') => { if (!process.env.SHOTS) return; for (const [w, h, theme] of [[1512, 860, 'light'], [1512, 860, 'dark'], [390, 780, 'light']]) await inTab(opened, async (js, send) => {
+    await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false }); await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] }); await js(prep); await sleep(200);
+    writeFileSync(join(process.env.SHOTS, `${name}-${w}-${theme}.png`), Buffer.from((await send('Page.captureScreenshot', {})).data, 'base64')); }); };
+
+  // Pairing.
+  await shot('connect');
+  let r = await signIn('plain'), n = 0; if (part(1)) check('a Chrome the owner did not connect is refused', r.result === 'not_allowed', r.result);
+  const noBatcave = await type('AAAA-BBBB-CCCC');
+  const first = admin(['browser', 'chrome']), wrong = await type('AAAA-BBBB-CCCC'); await shot('wrong');
+  const right = await type(codeIn(first)); await shot('connected');
+  check('a wrong code is turned away, the right one connects', /answering/.test(noBatcave) && /match/.test(wrong) && /connected to Batcave/.test(right), `${noBatcave} | ${wrong} | ${right}`);
+  check('the owner is told what to do and what it costs', /chrome:\/\/extensions/.test(first) && /Load unpacked/.test(first) && /could read a password/.test(first) && /[\\/]addon\n/.test(first));
+  check('it is listed, and open', JSON.stringify((await call('browser')).browsers) === '[{"in":"chrome","open":true}]');
+
+  // Signing in.
+  if (part(1)) {
+  const home = async () => { const t = await (await local('/json/new?' + encodeURIComponent(at('plain') + '/home'))).json(); await sleep(700); const s = await inTab(t, js => js('document.body.innerText')); await local('/json/close/' + t.id); return s; };
+  const before = await home(), sent = posts.filter(p => p.carriedPassword).length;
+  r = await signIn('plain');
+  check('it signs in inside Chrome', /Not signed in/.test(before) && r.result === 'signed_in' && r.in === 'chrome' && /Signed in\./.test(await home()) && posts.filter(p => p.carriedPassword).length === sent + 1, `${r.result} ${r.why || ''}`);
+  check('the tab it opened is gone', !(await sites()).length, (await sites()).join());
+  r = await signIn('two'); check('name first, then password', r.result === 'signed_in', `${r.result} ${r.why || ''}`);
+  r = await signIn('totp'); check('the authenticator code is typed too', r.result === 'signed_in' && /authenticator/.test(r.two_step || ''), `${r.result} ${r.why || ''}`);
+  r = await signIn('digits'); check('six one-digit code boxes', r.result === 'signed_in' && !!r.two_step, `${r.result} ${r.why || ''}`);
+  r = await signIn('samepage'); check('code box on the same page as the password', r.result === 'signed_in' && !!r.two_step, `${r.result} ${r.why || ''}`);
+  r = await signIn('spa'); check('at most 5 sign-ins an hour', r.result === 'capped', `${r.result}: ${r.why}`);
+
+  }
+  if (part(2)) {
+  await newHour();   // the gateway starts again: the add-on finds its way back by itself
+  const waiting = await (await local('/json/new?' + encodeURIComponent(at('spa') + '/'))).json(); await sleep(600);
+  r = await signIn('spa');
+  const there = await sites(), says = await inTab(waiting, js => js('document.body.innerText'));
+  check('after a restart it connects again, and a sign-in page the owner has open is not touched', r.result === 'signed_in' && there.length === 1 && /password/i.test(says), `${r.result} ${r.why || ''}; tabs ${there.length}`);
+  await local('/json/close/' + waiting.id);
+  n = posts.length; r = await inFront(() => signIn('trap')); const took = posts.slice(n).flatMap(p => p.boxes || []);
+  check('a page that moves the cursor a moment later: the password is in its own box only', r.result === 'signed_in' && took.join() === 'password', `${r.result}; it was in: ${took.join() || 'nothing'}`);
+  n = posts.length; r = await inFront(() => call('login', { in: 'chrome', url: at('trap') + '/snatch' }));
+  check('a page that grabs the cursor at once gets nothing', r.result === 'refused' && posts.slice(n).every(p => !p.carriedPassword), `${r.result}: ${r.why || ''}`);
+  await newHour(); n = posts.length; r = await signIn('getform');
+  check('a form that would put the password in the address is stopped', r.result === 'refused' && posts.slice(n).every(p => p.path !== '/s'), `${r.result}: ${r.why || ''}`);
+  n = posts.length; r = await call('login', { in: 'chrome', url: `${at('inject')}/?m=${encodeURIComponent(`<form action="${at('two')}/steal" method="post"><input type="email" name="email"><input type="password" name="p"><button type="submit">Go</button></form>`)}` });
+  check('a form that sends to another site is refused', r.result === 'refused' && posts.slice(n).every(p => p.path !== '/steal'), `${r.result}: ${r.why || ''}`);
+  n = posts.length; r = await call('login', { in: 'chrome', url: at('slide') + '/component-get' });
+  check('a web component\'s form that would put the password in the address is stopped too', r.result === 'refused' && posts.slice(n).every(p => !JSON.stringify(p).includes(PASS)), `${r.result} ${r.why || ''}`);
+  r = await signIn('show'); check('a wrong or stuck sign-in is not called signed in', r.result === 'not_signed_in', `${r.result}: ${r.why || ''}`);
+  r = await call('login', { in: 'chrome', url: at('slide') + '/decoy' }); check('a hidden password box beside the name box is left alone in Chrome too', r.result === 'signed_in', `${r.result} ${r.why || ''}`);   // the fifth and last sign-in of this hour here
+  }
+
+  if (part(3)) {
+  await newHour();
+  r = await signIn('code'); const kept = await sites();
+  check('a code the batcave has no key for: said so, and its tab stays for it', r.result === 'needs_code' && kept.length === 1, `${r.result}; tabs ${kept.length}`);
+  for (const t of (await list()).filter(p => p.type === 'page' && p.url.startsWith('http'))) await local('/json/close/' + t.id);
+  r = await call('login', { in: 'chrome', url: at('slide') + '/component' }); check('sign-in boxes inside a web component', r.result === 'signed_in', `${r.result} ${r.why || ''}`);
+  r = await signIn('slide'); check('a page that slides in and draws its boxes again', r.result === 'signed_in', `${r.result} ${r.why || ''}`);
+  r = await signIn('ghost'); check('an invisible human check does not stop a sign-in in Chrome', r.result === 'signed_in', `${r.result} ${r.why || ''}`);
+  const kinds = []; for (const u of ['https://accounts.google.com/signin', 'https://www.icicibank.com/', 'https://github.com/login']) kinds.push((await call('login', { in: 'chrome', url: u })).result);
+  admin(['add', at('spa'), USER], SHARED); admin(['add', 'https://github.com', USER], SHARED); n = posts.length; r = await signIn('spa');
+  check('accounts that stay home, and a password shared with one, are never typed there', kinds.every(k => k === 'batcave_only') && r.result === 'batcave_only' && posts.length === n, [...kinds, r.result].join(', ') + `; sent to the site: ${posts.length - n}`);
+
+  // The line itself: a page, another add-on or a plain program gets nothing out of it, and nothing in.
+  const knock = (origin, words) => new Promise(y => { const s = net.createConnection(LINE, '127.0.0.1', () => s.write(`GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${randomBytes(16).toString('base64')}\r\nOrigin: ${origin}\r\n\r\n`));
+    let got = Buffer.alloc(0), i = 0; s.on('error', () => {}); s.on('close', () => y(got.toString('latin1'))); setTimeout(() => s.destroy(), 1500);
+    s.on('data', d => { got = Buffer.concat([got, d]); if (i < words.length) { const body = Buffer.from(words[i++]), h = body.length > 125 ? Buffer.from([0x81, 254, body.length >> 8, body.length & 255]) : Buffer.from([0x81, 128 | body.length]); s.write(Buffer.concat([h, Buffer.alloc(4), body])); } }); });
+  const me = `chrome-extension://${ADDON_ID}`, hello = JSON.stringify({ v: 1, hello: 'x'.repeat(24) });
+  const [page, forged, noPair, big, junk] = await Promise.all([knock('https://evil.example', [hello]), knock(me, [hello, 'AAAA']), knock(me, [JSON.stringify({ v: 1, pair: 'AAAA' })]), knock(me, ['x'.repeat(40000)]), knock(me, ['nonsense'])]);
+  check('only the add-on may call, and only a sealed word is heard', page === '' && /101/.test(forged) && /closed/.test(noPair) && !/closed|hello/.test(big + junk) && (await call('browser')).browsers[0].open === true, 'the paired line is still up');
+  check('the gateway takes calls from this computer only', listening(LINE, gw.pid).includes(`127.0.0.1:${LINE}`));
+
+  const off = admin(['browser', 'chrome', 'off']); r = await signIn('plain'); await sleep(300); await shot('waiting');
+  check('the owner can stop it, and the line closes', /no longer signs in/.test(off) && r.result === 'not_allowed' && !listening(LINE), r.result);
+  }
+  if (part(5)) {
+  await newHour(); await until(async () => (await call('browser')).browsers[0]?.open, 40000);
+  // What the batcave itself knows about a site is said in Chrome too, as at home: the owner's word with the line for them, a
+  // sister address that has a login. And nothing in the words sends the agent to batcave see, which does not work there.
+  admin(['how', at('redraw'), 'owner', '-', at('box'), 'email', 'inbox@example.com']);
+  const said = []; for (const u of [at('redraw') + '/', at('box') + '/']) said.push(await call('login', { in: 'chrome', url: u }));
+  admin(['how', at('redraw'), 'off', '-', at('box'), 'off', '-']);
+  // (The add-on works on https pages only, and this Mac's test pages have no two addresses of one site: the sister address is read from the sign-in's own steps.)
+  const sister = 'https://www.shop.example', line = { live: {}, ask: async op => op === 'open' ? { tab: 1 } : op === 'look' ? { origin: 'https://account.shop.example', user: true, pw: true, sendsTo: [] } : true };
+  said.push(await chromeLogin(line, { how: () => null, find: () => [], index: () => [{ origin: sister, username: USER }] }, { url: 'https://account.shop.example/', check: async () => null, allowHttpLocal: false }));
+  check('in Chrome too, the answer carries the owner\'s word on the site, the line for them and a sister address with a login, and never points at batcave see', said[0].result === 'owner_only' && said[0].how === 'owner' && said[0].set === 'by the owner' && /^Signing in to .* is yours/.test(said[0].reply || '') && said[0].in === 'chrome'
+    && said[1].result === 'other_way' && said[1].how === 'email' && /Find the email box there with your own browser tool/.test(said[1].why) && !said.some(x => /batcave see/.test(x.why || '')) && said[2].result === 'no_login' && JSON.stringify(said[2].saved_for) === JSON.stringify([sister]) && /saved for another address of the same site/.test(said[2].why)
+    && said[2].reply === `Batcave has a login for www.shop.example but not for account.shop.example, and it types a password only on the exact address it was saved for. To use the same login on account.shop.example, run this in your own Terminal: batcave add https://account.shop.example --same-as ${sister}  Run it only if both addresses belong to the same company`, said.map(x => `${x.result} ${x.how || ''}`).join('; '));
+  const open = async path => (await (await local('/json/new?' + encodeURIComponent(path))).json()), VALUES = `[...document.querySelectorAll('input:not([type=hidden])')].map(x => x.value).join()`;
+  // What the owner typed is theirs: the batcave neither uses that tab nor empties it.
+  const theirs = await open(at('plain') + '/'); await sleep(600); await inTab(theirs, js => js(`document.querySelector('[type=password]').value = 'their own words'`));
+  r = await signIn('plain'); const kept = await inTab(theirs, js => js(VALUES)), none = await call('login', { in: 'chrome', url: at('show') + '/', account: 'nobody@example.com' });
+  check('a page the owner is typing in is left alone', r.result === 'signed_in' && /their own words/.test(kept) && none.result === 'which_account', `${r.result}; ${none.result}`);   // an account that is not saved: nothing is typed
+  await local('/json/close/' + theirs.id);
+  // Stopped before the password: the name the batcave typed goes too.
+  const asked1 = inFront(() => call('login', { in: 'chrome', url: at('trap') + '/slow-snatch' }));
+  const stay = await until(async () => (await list()).find(p => p.url.endsWith('/slow-snatch')), 20000); await sleep(400); await local('/json/activate/' + stay.id); r = await asked1;   // looked at, so it stays open
+  check('nothing the batcave typed stays on a page, the name included', r.result === 'refused' && await inTab(stay, js => js(VALUES)) === ',,', `${r.result}: ${await inTab(stay, js => js(VALUES + `.replace(/[^,]/g, 'x')`))}`);
+  await local('/json/close/' + stay.id);
+  r = await call('login', { in: 'chrome', url: at('trap') + '/broken' });
+  check('an error page after the password is not "signed in"', r.result === 'failed' && /error page/.test(r.why), `${r.result} ${r.why || ''}`);
+  // The owner looks at the tab while the batcave works in it: it is theirs from then on.
+  const before = posts.length, asked = signIn('two'); await until(() => posts.slice(before).some(p => p.email), 20000);
+  await local('/json/activate/' + (await list()).find(p => p.url.startsWith(at('two'))).id); r = await asked;
+  check('a tab the owner went to look at is not closed', r.result === 'signed_in' && (await sites()).some(u => u.startsWith(at('two'))), `${r.result}; ${(await sites()).join()}`);
+  for (const t of (await list()).filter(p => p.type === 'page' && p.url.startsWith('http'))) await local('/json/close/' + t.id);
+  // Chrome stops the add-on half way: it cleans up when it starts again.
+  const mark = posts.length, cut = signIn('two'); await until(() => posts.slice(mark).some(p => p.email), 20000);
+  const w = (await list()).find(t => t.type === 'service_worker' && t.url.includes(ADDON_ID)); await local('/json/close/' + w.id); const stopped = posts.length; r = await cut;
+  const gone = await until(async () => !(await sites()).length, 45000);
+  check('the add-on stopped half way: no password typed late, and its tab goes once it is back', gone && r.result === 'failed' && !posts.slice(stopped).some(p => p.carriedPassword), `${r.result} ${r.why || ''}; tabs ${(await sites()).length}`);
+  }
+
+  if (part(6)) {
+  await newHour(); await until(async () => (await call('browser')).browsers[0]?.open, 40000);
+  const open = async path => { const t = await (await local('/json/new?' + encodeURIComponent(path))).json(); await until(() => inTab(t, js => js(`document.readyState === 'complete'`))); return t; };
+  const shut = async () => { for (const t of (await list()).filter(p => p.type === 'page' && p.url.startsWith('http'))) await local('/json/close/' + t.id); };
+  const LENGTHS = `[...document.querySelectorAll('input:not([type=hidden])')].map(x => x.value.length).join()`;
+  // The password goes to the page that was asked for, not to one the owner has open that wants it for something else.
+  const danger = await open(at('plain') + '/close'); let n = posts.length; r = await signIn('plain');
+  check('an open page that wants the password for something else gets nothing', r.result === 'signed_in' && !posts.slice(n).some(p => p.path === '/close-account') && await inTab(danger, js => js(LENGTHS)) === '0,0', r.result);
+  await shut();
+  // However a form is made to send by GET, the password is never in an address.
+  const ways = []; n = posts.length;
+  for (const w of ['pots', 'names', 'script', 'quiet']) { r = await call('login', { in: 'chrome', url: at('getform') + '/' + w }); ways.push(`${w}: ${r.result}`); }
+  const reached = posts.slice(n).filter(p => p.carriedPassword && p.boxes).length;
+  await newHour([-1, -1].map(() => ({ at: Date.now(), origin: at('show'), failed: true }))); await until(async () => (await call('browser')).browsers[0]?.open, 40000);
+  r = await call('login', { in: 'chrome', url: at('getform') + '/button' }); ways.push(`button: ${r.result}`);
+  check('a form sent by GET in any other way: no password in an address', !posts.slice(n).some(p => (p.query || '').includes(PASS)) && !ways.some(w => /: signed_in$/.test(w)) && reached > 0, `${ways.join(', ')}; ${reached} went as POST instead; in an address: ${posts.slice(n).filter(p => (p.query || '').includes(PASS)).map(p => p.host + p.path).join() || 'none'}`);
+  // Two wrong tries at a site, and a third by way of another site that leads there.
+  n = posts.length; r = await call('login', { in: 'chrome', url: at('plain') + '/to-show' });
+  check('failed tries count for the site it ends up on', r.result === 'capped' && !(await sites()).length, `${r.result}: ${r.why || ''}`);
+  // Codes: not where one was mailed, not in another form, not two clicks on.
+  n = posts.length; r = await call('login', { in: 'chrome', url: at('totp') + '/mailed' });
+  const mailed = (await list()).find(p => p.url.startsWith(at('totp')));
+  check('a page that wants a mailed code gets no authenticator code', r.result === 'needs_code' && !!mailed && !posts.slice(n).some(p => p.otp), r.result);
+  if (mailed) await inTab(mailed, js => js(`history.back(); 0`)); await sleep(1000);
+  const back = mailed && await inTab(mailed, async js => [await js('location.pathname + " " + document.title'), await js(LENGTHS)]);
+  check('going back to the sign-in page does not bring the password back', back?.[0] === '/mailed Sign in' && /,0$/.test(back[1]), JSON.stringify(back)); await shut();
+  n = posts.length; r = await signIn('otherform');
+  check('a code box in another form than the password gets no code', r.result === 'signed_in' && !r.two_step && !posts.slice(n).some(p => p.path === '/find'), `${r.result} ${r.why || ''}`);
+  n = posts.length; r = await signIn('choose'); const step = (await list()).find(p => p.url.startsWith(at('choose')));
+  for (const word of ['Settings', 'Turn off']) { if (step) await inTab(step, js => js(`[...document.querySelectorAll('a')].find(x => x.innerText.startsWith('${word}'))?.click()`)); await sleep(900); }
+  const far = step && await inTab(step, js => js('location.pathname')), again = await signIn('choose');
+  check('two clicks on, a page that wants a code for something else gets none', r.result === 'needs_code' && far === '/off' && again.result === 'needs_code' && !posts.slice(n).some(p => p.path === '/turn-off') && (await sites()).length === 1, `${far}; ${again.result}; tabs ${(await sites()).join()}`);
+  await shut(); await newHour(); await until(async () => (await call('browser')).browsers[0]?.open, 40000);
+  r = await call('login', { in: 'chrome', url: at('plain') + '/heavy' });
+  check('a home page that is slow to look at is still called signed in', r.result === 'signed_in', `${r.result} ${r.why || ''}`);
+  n = posts.length; r = await call('login', { in: 'chrome', url: at('plain') + '/sandboxed' });
+  check('a page shut in a sandbox is not taken for the site', r.result === 'refused' && !posts.slice(n).some(p => p.carriedPassword), `${r.result}: ${r.why || ''}`);
+  // The page is busy, and gets to the typing after its deadline: nothing is typed.
+  await open(at('plain') + '/'); const w = (await list()).find(t => t.type === 'service_worker' && t.url.includes(ADDON_ID));
+  const typed = await inTab(w, js => js(`(async () => { const [t] = await chrome.tabs.query({ url: ${JSON.stringify(at('plain') + '/')} }), target = { tabId: t.id }, wait = ms => new Promise(y => setTimeout(y, ms));
+    const run = async (f, ...a) => (await chrome.scripting.executeScript({ target, func: (f, a) => batcave[f](...a), args: [f, a] }))[0].result, long = async () => (await chrome.scripting.executeScript({ target, func: () => document.querySelector('[type=password]').value.length }))[0].result;
+    await chrome.scripting.executeScript({ target, files: ['page.js'] }); await run('look');
+    await chrome.scripting.executeScript({ target, world: 'MAIN', func: () => { setTimeout(() => { for (const end = Date.now() + 1500; Date.now() < end;); }, 50); } }); await wait(200);
+    const late = await run('type', 'pw', 'secret', ${JSON.stringify(at('plain'))}, Date.now() + 500), none = await long(), ok = await run('type', 'pw', 'secret', ${JSON.stringify(at('plain'))}, Date.now() + 5000); return [late, none, ok, await long()].join(); })()`));
+  check('a page that gets to the typing too late types nothing', typed === 'late,0,true,6', typed); await shut();
+  }
+
+  if (part(4)) {
+  await newHour(); await until(async () => (await call('browser')).browsers[0]?.open, 40000);
+  // The password is right, and the page asks how to check it is you.
+  r = await signIn('choose'); const asks = r.result, pick = (await list()).find(p => p.url.startsWith(at('choose')));
+  if (pick) await inTab(pick, js => js(`[...document.querySelectorAll('a, button')].find(x => /authenticator/i.test(x.innerText)).click()`)); await sleep(1000);
+  r = await signIn('choose', { account: 'example.com' });   // the same login, named another way
+  check('a page that asks how to check it is you is not "signed in"; the batcave types the code once the app is picked', asks === 'needs_code' && r.result === 'signed_in' && /authenticator/.test(r.two_step || '') && !(await sites()).length, `${asks}, then ${r.result} ${r.why || ''}; tabs ${(await sites()).length}`);
+  check('the log has a line from before the password is typed, with who asked', readFileSync(join(DIR, 'log.jsonl'), 'utf8').split('\n').some(l => l.includes('typing the password') && l.includes('"caller":"test"') && l.includes('"in":"chrome"')));
+  // The owner says stop between the name and the password.
+  const midway = async stop => { const n = posts.length, asked = signIn('two'); await until(() => posts.slice(n).some(p => p.email), 20000); await stop(); const r = await asked; await sleep(1500); return { r: r.result, typed: posts.slice(n).some(p => p.carriedPassword), tabs: (await sites()).length }; };
+  const o = await midway(() => admin(['browser', 'chrome', 'off']));
+  const again = await until(async () => /connected to Batcave/.test(await inTab(opened, js => js(`document.getElementById('title').textContent`))) === false, 8000) && await type(codeIn(admin(['browser', 'chrome'])));
+  await until(async () => (await call('browser')).browsers[0]?.open, 40000);
+  const l = await midway(() => call('lock'));
+  check('off and lock cut a sign-in half way: no password typed, its tab gone', o.r === 'not_allowed' && l.r === 'locked' && !o.typed && !l.typed && !o.tabs && !l.tabs, JSON.stringify({ o, l }));
+  check('after off, a new code connects it again', /connected to Batcave/.test(again || ''), again);
+  }
+
+  if (part(7)) {
+  // batcave fill in=chrome. The "agent" here is this test, driving the page as a browser tool does: it clicks a box (a real
+  // mouse click, sent through the debugging port) and reads the page. The batcave's add-on does the typing.
+  let B = { origin: '' }; const A = await startForms(() => B.origin); B = await startForms();
+  const digits = k => Array.from({ length: k }, () => Math.floor(Math.random() * 10)).join(''), PAN = 'QZXWV' + digits(4) + 'K', AADHAAR = '0' + digits(11), SAVED = AADHAAR.replace(/(.{4})(.{4})(.{4})/, '$1 $2 $3');
+  NUMBERS.push(PAN, PAN.toLowerCase(), AADHAAR, SAVED, encodeURIComponent(SAVED));
+  writeFileSync(join(DIR, 'scan.pdf'), Buffer.concat([Buffer.from('%PDF-1.4\n'), randomBytes(500)]));
+  const scan = execFileSync('node', [join(ROOT, 'cli/docs-files.mjs'), 'read', join(DIR, 'scan.pdf')], { env });
+  for (const [name, number] of [['PAN card', PAN], ['Aadhaar', SAVED], ['Passport', '']]) admin(['docs', 'add', name, 'me', '-'], Buffer.concat([Buffer.from(number + '\n'), scan]));
+  const open = async path => { const t = await (await local('/json/new?' + encodeURIComponent(path))).json(); await until(() => inTab(t, js => js(`document.readyState === 'complete'`))); return t; };
+  const shut = async () => { for (const t of (await list()).filter(p => p.type === 'page' && p.url.startsWith('http'))) await local('/json/close/' + t.id); };
+  const click = (t, sel) => inTab(t, async (js, send) => { const [x, y] = await js(`(e => { e.scrollIntoView(); const b = e.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })(document.querySelector(${JSON.stringify(sel)}))`);
+    for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }); });
+  const holds = (t, sel = 'input, textarea') => inTab(t, js => js(`[...document.querySelectorAll(${JSON.stringify(sel)})].map(x => x.value).join('|')`));
+  const fill = (url, doc, more = {}) => call('fill', { in: 'chrome', url, doc, ...more });
+
+  // Nothing until the owner allows the document on the site: the agent gets the owner's command, and the page gets nothing.
+  let tax = await open(A.origin + '/tax'); await click(tax, '[name=pan]');
+  let r = await fill(A.origin + '/tax', 'PAN card'); const none = await fill(A.origin + '/tax', 'Passport');
+  check('in Chrome too, nothing is typed before the owner allows it, and the answer has the owner\'s command', r.result === 'not_allowed' && r.reply.includes(`batcave docs allow ${A.origin} "PAN card"  Then`) && none.reply.includes(`batcave docs number "Passport" && batcave docs allow ${A.origin} "Passport"`) && await holds(tax) === '|', `${r.result} ${none.result}`);
+  admin(['docs', 'allow', A.origin, 'me', 'PAN card', 'Aadhaar']);
+
+  // The box that has the cursor gets the number. The tab is the owner's: it is not moved, sent or closed.
+  const before = (await sites()).join(); r = await fill(A.origin + '/tax', 'PAN card');
+  check('the number goes into the box that has the cursor, on the tab that is on that address', r.result === 'filled' && r.in === 'chrome' && r.document === 'PAN card' && await holds(tax) === PAN + '|' && (await sites()).join() === before, `${r.result} ${r.why || ''}`);
+  await click(tax, '[name=aadhaar]'); r = await fill(A.origin + '/tax?from=menu#top', 'aadhaar');   // the address as an agent might give it
+  const inFront = await inTab(tax, js => js('document.hasFocus()'));
+  check('saved with spaces, typed without; the page\'s address with something after it still finds the tab', r.result === 'filled' && await holds(tax) === PAN + '|' + AADHAAR, `${r.result} ${r.why || ''}; the page had the keyboard: ${inFront}`);
+  // The owner looks at another tab meanwhile: the form's tab is behind, and still gets it.
+  await click(tax, '[name=pan]'); const other = await open(A.origin + '/echo'); await local('/json/activate/' + other.id); await sleep(300);
+  r = await fill(A.origin + '/tax', 'PAN card', { clear: 'yes' }); const emptied = await holds(tax); r = [r.result, (await fill(A.origin + '/tax', 'PAN card')).result].join();
+  check('a tab that is behind another one is filled too; clear=yes empties the box that has the cursor, and no other box the batcave filled', r === 'cleared,filled' && emptied === '|' + AADHAAR && await holds(tax) === PAN + '|' + AADHAAR, `${r} "${emptied === '|' + AADHAAR ? '' : 'not as it should be'}"; shown: ${await inTab(tax, js => js('document.visibilityState'))}`);
+  await local('/json/close/' + other.id);
+  // The cursor in a box the batcave did not fill: clear=yes empties nothing.
+  await inTab(tax, js => js(`document.querySelector('form').insertAdjacentHTML('beforeend', '<input name=own value=mine>'); document.querySelector('[name=own]').focus()`)); const notMine = await fill(A.origin + '/tax', 'PAN card', { clear: 'yes' });
+  check('clear=yes with the cursor in a box the batcave did not fill empties nothing', notMine.result === 'not_a_box' && /typed no number into the box that has the cursor/.test(notMine.why) && await holds(tax) === PAN + '|' + AADHAAR + '|mine', `${notMine.result} ${await holds(tax) === PAN + '|' + AADHAAR + '|mine'}`);
+  await inTab(tax, js => js(`document.querySelector('[name=own]').remove()`));
+
+  // The wrong page: no tab on that address, two of them, no box with the cursor, a site that is not allowed.
+  const noTab = await fill(A.origin + '/udyam', 'Aadhaar'), twin = await open(A.origin + '/tax'), two = await fill(A.origin + '/tax', 'Aadhaar'); await local('/json/close/' + twin.id);
+  await inTab(tax, js => js('document.activeElement.blur()')); const noCursor = await fill(A.origin + '/tax', 'Aadhaar');
+  const away = await open(B.origin + '/udyam'); await click(away, '[name=aadhaar]'); const notHere = await fill(B.origin + '/udyam', 'Aadhaar');
+  check('no tab on that address, two tabs on it, no box with the cursor, a site that is not allowed: nothing is typed', [noTab, two, noCursor].every(x => x.result === 'wrong_page') && /no tab/.test(noTab.why) && /more than one/.test(two.why) && /has the cursor/.test(noCursor.why) && notHere.result === 'not_allowed' && await holds(away) === '|||on' && await holds(tax) === PAN + '|' + AADHAAR, [noTab, two, noCursor, notHere].map(x => x.result).join());
+  await shut();
+
+  // The kinds of box: a password box takes it; a search box, a form sent by address, free text and a frame do not.
+  const kisan = await open(A.origin + '/kisan'); await click(kisan, '[name=aadhaar]'); r = await fill(A.origin + '/kisan', 'Aadhaar');
+  const wrong = await open(A.origin + '/wrong'), said = [];
+  for (const sel of ['[name=q]', '[name=s]', '[name=r]', '[name=c]', '[name=msg]', '[name=fm]', '[name=away]']) { await click(wrong, sel); said.push((await fill(A.origin + '/wrong', 'PAN card')).result); }
+  const framed = await open(A.origin + '/framed'); await sleep(500);
+  await inTab(framed, js => js(`document.querySelectorAll('iframe')[1].contentDocument.querySelector('[name=aadhaar]').focus()`)); const inFrame = await fill(A.origin + '/framed', 'Aadhaar');
+  const frameHolds = await inTab(framed, js => js(`[...document.querySelectorAll('iframe')[1].contentDocument.querySelectorAll('input')].map(x => x.value).join('|')`));
+  check('a password box takes the number; a search box, a form sent by address, free text and a frame get nothing', r.result === 'filled' && await holds(kisan, '[name=aadhaar]') === AADHAAR && said.every(x => x === 'not_a_box') && await holds(wrong) === '||||||' && inFrame.result === 'not_a_box' && /frame/.test(inFrame.why) && frameHolds === '|||on' && !B.posts.length && !B.saw.size, `${r.result}; ${said.join()}; frame: ${inFrame.result}`);
+  await shut();
+
+  // A box that would cut it gets nothing; one that did not keep it is emptied; one that adds spaces keeps it.
+  const boxes = await open(A.origin + '/boxes'), tried = [];
+  await inTab(boxes, js => js(`document.querySelector('[name=mail]').value = 'ref ${PAN}'; document.querySelector('[name=digits]').value = '42'`));   // the owner's own words: one holds the very number
+  for (const [sel, doc, more] of [['[name=short]', 'PAN card'], ['[name=cut]', 'PAN card'], ['[name=digits]', 'PAN card'], ['[name=fixed]', 'PAN card'], ['[name=spaced]', 'Aadhaar'], ['[name=short]', 'Aadhaar', { as: 'saved' }]]) { await click(boxes, sel); tried.push((await fill(A.origin + '/boxes', doc, more)).result); }
+  check('a box that would cut the number gets nothing, one that did not keep it gets back what it held, one that adds spaces keeps it, and no other box is touched', tried.join() === 'not_taken,not_taken,not_taken,not_a_box,filled,not_taken' && await holds(boxes) === SAVED + '|||42||ref ' + PAN, tried.join() + ' ' + (await holds(boxes)).replace(PAN, '<the number>').replace(SAVED, '<saved>'));
+  // A page that copies what is typed into free text: nothing of the number stays there either. And a number that was refused leaves the form to be sent as it was.
+  const jump = await open(A.origin + '/jump'); await click(jump, '[name=cp]'); const carried = await fill(A.origin + '/jump', 'PAN card'), plainNo = await open(A.origin + '/plain'); await click(plainNo, '[name=tiny]'); const tinyNo = await fill(A.origin + '/plain', 'PAN card'); await click(plainNo, '[name=odd]'); const oddNo = await fill(A.origin + '/plain', 'PAN card');
+  check('a number carried off into free text is taken back out of it, and a number refused before or after it was typed leaves the form to be sent as it was', carried.result === 'not_taken' && await holds(jump) === '||||||on the board' && tinyNo.result === 'not_taken' && oddNo.result === 'not_taken' && await inTab(plainNo, js => js(`document.querySelector('form').getAttribute('method')`)) === null, `${carried.result} "${(await holds(jump)).replace(PAN, '<the number>')}" ${tinyNo.result}`);
+  // A box inside a web component that already holds something and does not keep the number: it gets back what it held.
+  const part = await open(A.origin + '/part'), MEMBER = `document.querySelector('acme-member').shadowRoot.querySelector('input')`; await inTab(part, js => js(MEMBER + '.focus()')); const inPart = await fill(A.origin + '/part', 'PAN card');
+  check('in Chrome too, a box inside a web component that did not keep the number gets back what it held, and is not emptied', inPart.result === 'not_taken' && await inTab(part, js => js(MEMBER + '.value')) === 'Asha Rao', `${inPart.result} "${await inTab(part, js => js(MEMBER + '.value'))}"`);
+  await local('/json/close/' + part.id);
+  await local('/json/close/' + jump.id); await local('/json/close/' + plainNo.id);
+  // A form that says nothing about how it is sent, sent by the browser: the number goes in the body, never in an address.
+  const plain = await open(A.origin + '/plain'); await click(plain, '[name=id]'); r = await fill(A.origin + '/plain', 'PAN card'); await click(plain, 'button'); await sleep(700);
+  check('a form the browser would send by address is sent in the body instead', r.result === 'filled' && A.posts.some(p => p.path === '/plain' && p.fields.id === PAN) && ![...A.asked, ...B.asked].some(u => NUMBERS.some(x => u.includes(x))), r.result);
+  await shut();
+
+  // The log has a line from before the number leaves the batcave. Lock stops it; so does disconnecting Chrome.
+  const lines = readFileSync(join(DIR, 'log.jsonl'), 'utf8').split('\n').filter(l => l.includes('"cmd":"fill"')).map(l => JSON.parse(l));
+  const sent = lines.filter(l => l.result === 'typing the number').length, typed = lines.filter(l => ['filled', 'not_taken'].includes(l.result)).length;
+  check('the log has a line from before the number is typed there, with the document, the site and who asked', lines.some(l => l.result === 'typing the number' && l.in === 'chrome' && l.doc === 'PAN card' && l.origin === A.origin && l.caller === 'test') && lines.some(l => l.result === 'filled' && l.in === 'chrome'), `${lines.length} lines`);
+  check('the number leaves the batcave only for a box that can take one: a wrong page or a wrong box never gets it sent', sent === typed && sent >= 8 && lines.filter(l => ['wrong_page', 'not_a_box'].includes(l.result)).length >= 10, `sent ${sent} times, typed or tried ${typed}`);
+  tax = await open(A.origin + '/tax'); await click(tax, '[name=pan]'); await call('lock'); const locked = await fill(A.origin + '/tax', 'PAN card'); admin(['unlock']);
+  admin(['browser', 'chrome', 'off']); const off = await fill(A.origin + '/tax', 'PAN card');
+  check('lock stops it, and a Chrome the owner disconnected gets nothing: the answer has the command that connects it', locked.result === 'locked' && off.result === 'no_browser' && /batcave browser chrome  Then tell me/.test(off.reply || '') && await holds(tax) === '|', `${locked.result} ${off.result}`);
+  A.close(); B.close();
+  }
+
+  const all = [replies.join('\n'), readFileSync(join(DIR, 'log.jsonl'), 'utf8'), gwOut].join('\n');
+  check('no password, key, sign-in cookie or document number in replies, log or output', ![PASS, SHARED, encodeURIComponent(PASS), encodeURIComponent(SHARED), TOTP_KEY, SESSION, ...NUMBERS].some(x => all.includes(x)) && (posts.some(p => p.carriedPassword) || NUMBERS.length > 0));
+} catch (e) { check('the run itself', false, e.stack); }
+finally { br?.kill('SIGKILL'); gw?.kill('SIGTERM'); await sleep(1200); stopSite(); rmSync(DIR, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); rmSync(SOCK, { force: true }); }
+const failed = results.filter(p => !p).length;
+console.log(`\n${results.length - failed} of ${results.length} checks passed`);
+process.exit(failed ? 1 : 0);

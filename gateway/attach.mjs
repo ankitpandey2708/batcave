@@ -1,0 +1,69 @@
+// Putting one of the owner's documents into a website's upload box (batcave attach), without an agent ever getting it.
+// The agent names a document and points at the upload box, or at the button that opens the file picker. The gateway
+// opens the sealed files itself, hands them to its own browser, and tells the agent only that it was done.
+// Only on a site the owner allowed for that document (batcave docs allow), in the page itself (never a frame), in a tab
+// of the batcave's own. The plain files sit in a folder only the batcave account can open, for ten minutes at most: the
+// browser reads a file when the form is sent, not when it is chosen.
+import { chmodSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { join } from 'node:path';
+import { originOf, whereIs } from './fill.mjs';
+
+const EXT = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/heic': 'heic', 'image/webp': 'webp', 'image/tiff': 'tiff', 'image/gif': 'gif' };
+const KEEP_MS = Number(process.env.BATCAVE_ATTACH_KEEP_MS) || 10 * 60e3;
+const PICKER_MS = Number(process.env.BATCAVE_ATTACH_PICKER_MS) || 4000;   // how long a pressed button gets to open the file picker
+// The site sees a plain file name made from the document's name, never the one the owner's scan had.
+const slug = name => String(name).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'document';
+
+const isFileBox = w => !!w && w.name === 'INPUT' && (w.attrs.type || '').toLowerCase() === 'file';
+
+export class Attach {
+  constructor({ dir }) {
+    this.dir = join(dir, 'attach'); this.held = new Map();   // folder -> { tab, timer }
+    rmSync(this.dir, { recursive: true, force: true });       // plain files left by a gateway that was cut off
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 }); chmodSync(this.dir, 0o700);
+  }
+
+  drop(folder) { const h = this.held.get(folder); if (h) clearTimeout(h.timer); this.held.delete(folder); rmSync(folder, { recursive: true, force: true }); }
+  dropTab(id) { for (const [f, h] of [...this.held]) if (h.tab === id) this.drop(f); }
+  dropAll() { for (const f of [...this.held.keys()]) this.drop(f); try { for (const f of readdirSync(this.dir)) rmSync(join(this.dir, f), { recursive: true, force: true }); } catch {} }
+
+  // files: [{ type, data }] already opened by the gateway, in the order the owner saved them.
+  async put(tab, ref, { name, files, origin }) {
+    const here = async () => originOf(await tab.url()) === origin;
+    let target = null, many = false;
+    const at = await whereIs(tab, ref);
+    if (!at) return { result: 'not_upload', why: 'no such ref on this page: run batcave see again and use a ref from it' };
+    if (isFileBox(at)) {
+      if (!at.main || originOf(at.docUrl) !== origin) return { result: 'not_upload', why: 'that upload box sits in a frame inside the page, which may belong to someone else. The batcave only fills an upload box of the page itself' };
+      target = ref; many = 'multiple' in at.attrs;
+    } else {
+      // Not a file box: press it, as a person would, and take the file picker it opens. Nothing is shown on any screen.
+      await tab.send('Page.setInterceptFileChooserDialog', { enabled: true });
+      try {
+        const opened = tab.b.waitFor(m => m.sessionId === tab.sessionId && m.method === 'Page.fileChooserOpened', PICKER_MS).catch(() => null);
+        await tab.click(ref);
+        const ev = await opened;
+        if (!ev) return { result: 'not_upload', why: 'pressing that did not open a file picker. Give the ref of the upload box itself (batcave see marks them), or of the button that opens the picker' };
+        const box = await whereIs(tab, ev.params.backendNodeId);
+        if (!isFileBox(box) || !box.main || originOf(box.docUrl) !== origin) return { result: 'not_upload', why: 'the file picker was opened from a frame inside the page, which may belong to someone else. The batcave only fills an upload box of the page itself' };
+        target = ev.params.backendNodeId; many = ev.params.mode === 'selectMultiple';
+      } finally { await tab.send('Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => {}); }
+    }
+    if (!many && files.length > 1) return { result: 'too_many', pages: files.length, why: `this box takes one file and "${name}" has ${files.length}: say which with page=1 to page=${files.length}` };
+    if (!await here()) return { result: 'moved', why: 'the page went to another site meanwhile, so nothing was attached' };
+    const folder = join(this.dir, randomBytes(12).toString('hex'));
+    const timer = setTimeout(() => this.drop(folder), KEEP_MS); timer.unref();
+    this.held.set(folder, { tab: tab.id, timer });   // before a file is written: one that half-wrote is still cleaned up
+    try {
+      mkdirSync(folder, { mode: 0o700 });
+      const paths = files.map(f => { const p = join(folder, `${slug(name)}${files.length > 1 || f.page > 1 ? '-' + f.page : ''}.${EXT[f.type] || 'bin'}`); writeFileSync(p, f.data, { mode: 0o600 }); return p; });
+      // The box belongs to one page: if that page is gone by now, this fails and nothing is attached anywhere.
+      await tab.send('DOM.setFileInputFiles', { files: paths, backendNodeId: target });
+      if (!await here()) throw new Error('the page went to another site meanwhile');
+    } catch (e) {   // told without the place the plain copy was in
+      this.drop(folder); return { result: 'failed', why: 'the browser did not take the file: ' + String(typeof e.code === 'string' ? e.code : e.message).split(this.dir).join('') };
+    }
+    return { result: 'attached', document: name, files: files.length, kinds: files.map(f => EXT[f.type] || 'file'), origin, why: `the page now holds the file${files.length > 1 ? 's' : ''}: send the form within ${Math.round(KEEP_MS / 60e3)} minutes. You never get the file itself` };
+  }
+}

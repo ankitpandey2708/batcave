@@ -1,0 +1,56 @@
+#!/usr/bin/env node
+// Your side of `batcave docs`. It runs as you (never as root or the batcave account), so it reads only files you can read,
+// and the copies it opens are yours. You don't run it directly: batcave docs add and batcave docs open do.
+//   read <file>...   check each file (a PDF or a picture, 20 MB at most) and hand it to the batcave as JSON on stdout
+//   write            take an opened document from the batcave (JSON on stdin), put it in a private folder, open it in
+//                    Preview, and delete that folder after 30 minutes
+import { writeFileSync, mkdtempSync, chmodSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { readDocFiles } from './docs-read.mjs';
+import { spawn, spawnSync } from 'node:child_process';
+
+const EXT = { 'application/pdf': '.pdf', 'image/jpeg': '.jpg', 'image/png': '.png', 'image/heic': '.heic', 'image/webp': '.webp', 'image/tiff': '.tiff', 'image/gif': '.gif' };
+const MINUTES = Number(process.env.BATCAVE_DOCS_MINUTES) || 30;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
+const fail = m => { console.error('batcave: ' + m); process.exit(1); };
+
+const [mode, ...paths] = process.argv.slice(2);
+
+if (mode === 'read') {
+  let files; try { files = readDocFiles(paths); } catch (e) { fail(e.message); }
+  process.stdout.write(JSON.stringify({ files }) + '\n');
+}
+else if (mode === 'write') {
+  const chunks = []; for await (const c of process.stdin) chunks.push(c);
+  let d; try { d = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { process.exit(1); }   // the batcave already said why
+  if (!d || !Array.isArray(d.files) || !d.files.length) process.exit(1);
+  const clean = t => String(t ?? '').replace(CONTROL, '?');
+  // A private folder only you can open, named so you can find it in Preview's title bar. On Windows, in your own temporary
+  // folder (%TEMP%, inside your profile), which only your account (and administrators) can open.
+  // A restart does not empty that folder, and stops the clock that deletes the copies: copies left from before go now.
+  if (process.platform === 'win32') for (const f of readdirSync(tmpdir())) { if (!f.startsWith('batcave-docs-')) continue; const p = join(tmpdir(), f); try { if (Date.now() - statSync(p).mtimeMs > MINUTES * 60_000) rmSync(p, { recursive: true, force: true }); } catch {} }
+  const dir = mkdtempSync(process.platform === 'win32' ? join(tmpdir(), 'batcave-docs-') : '/tmp/batcave-docs-'); chmodSync(dir, 0o700);
+  const base = clean(d.name).replace(/[/:]/g, '-').trim() || 'document';
+  const out = d.files.map((f, i) => {
+    const file = join(dir, `${base}${d.files.length > 1 ? ' ' + (i + 1) : ''}${EXT[f.type] || ''}`);
+    writeFileSync(file, Buffer.from(String(f.b64), 'base64'), { mode: 0o600 });
+    return file;
+  });
+  if (process.env.BATCAVE_DOCS_TEST === '1') console.log('Folder: ' + dir);   // tests: nothing pops up on the screen
+  else if (process.platform === 'win32') for (const f of out) spawn('explorer.exe', [f], { detached: true, stdio: 'ignore', windowsHide: true }).unref();   // the PC's own viewer
+  else spawnSync('/usr/bin/open', out, { stdio: 'ignore' });
+  // Deleted by itself, even if this terminal closes. It watches the clock, not a timer, so a closed lid doesn't stretch
+  // the 30 minutes. A restart empties /tmp anyway. Node does it on both systems (Windows has no /bin/sh).
+  const WATCH = 'const [dir, end] = process.argv.slice(1); const t = setInterval(() => { if (Date.now() >= Number(end)) { clearInterval(t); require("fs").rmSync(dir, { recursive: true, force: true }); } }, 2000);';
+  spawn(process.execPath, ['-e', WATCH, dir, String(Date.now() + Math.round(MINUTES * 60_000))], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  console.log(`Opened ${clean(d.name)}${d.whose ? ' for ' + clean(d.whose) : ''}: ${out.length} file${out.length === 1 ? '' : 's'}.`);
+  // The number goes to your screen only, never to the command's output, where a program that ran it could read it.
+  if (d.number) {
+    if (process.env.BATCAVE_DOCS_TEST === '1') console.log(`Number: ${clean(d.number)}`);
+    else { try { writeFileSync(process.platform === 'win32' ? '\\\\.\\CONOUT$' : '/dev/tty', `Number: ${clean(d.number)}\n`); } catch { console.log('Its number is saved; run this in your own Terminal to see it.'); } }
+  }
+  if (d.until) console.log(`Valid until ${clean(d.until)}.`);
+  console.log(`The copies delete themselves in ${MINUTES} minutes. To keep one, ${process.platform === 'win32' ? 'save a copy of it somewhere else' : 'use File > Export in Preview'}.`);
+}
+else fail('docs-files: read <file>... | write');

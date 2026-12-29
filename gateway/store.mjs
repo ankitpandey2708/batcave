@@ -1,0 +1,203 @@
+// The batcave, as the gateway sees it. Secrets are sealed and opened only by the batcavekey program
+// (AES-256-GCM under a data key sealed to two Secure Enclave keys: ML-KEM-768 + P-256), so a secret never
+// appears on a command line or in a plain file. index.json holds names only (site origin, username, tag).
+// Lock: a lock file in the batcave folder, which belongs to the separate batcave account, so agents can't remove it.
+import { execFile } from 'node:child_process';
+import { closeSync, existsSync, fchmodSync, fsyncSync, openSync, readFileSync, writeFileSync, rmSync, renameSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { totp } from './totp.mjs';
+
+// On Windows the same commands are gateway/batcavekey-win.mjs (TPM + DPAPI in place of the Secure Enclave), run with this node.
+const HERE = dirname(fileURLToPath(import.meta.url)), WIN = process.platform === 'win32';
+const BIN = WIN ? process.execPath : join(HERE, 'batcavekey');
+const PRE = WIN ? [join(HERE, 'batcavekey-win.mjs')] : [];
+// An authenticator key is sealed under a name no saved site can have: a site is a URL origin, which has no spaces.
+const KEYNAME = origin => 'totp ' + origin;
+// A document's files and its number are sealed the same way, under names no site can have ("doc <id>", "file 0").
+const DOCNAME = id => 'doc ' + id;
+const DOC_BUFFER = 96 << 20;   // a document's file can be up to 20 MB
+
+const exec = (args, input, maxBuffer = 1 << 20) => new Promise((resolve, reject) => {
+  const p = execFile(BIN, [...PRE, ...args], { maxBuffer, encoding: 'buffer', windowsHide: true }, (err, stdout, stderr) =>
+    err ? reject(new Error((stderr || '').toString().trim() || err.message)) : resolve(stdout));
+  p.stdin.on('error', () => {});   // on a busy Mac it can be done before it is handed anything: how it ended (above) is what counts
+  p.stdin.end(input);
+});
+
+// A list is written beside the old one, down to the disk, then swapped in: a full disk, a crash or the power going
+// leaves the old list whole. A half-written index.json would leave every login sealed with nothing to find it by.
+const saveList = (file, list) => {
+  const tmp = file + '.new', fd = openSync(tmp, 'w', 0o600);
+  try { fchmodSync(fd, 0o600); writeFileSync(fd, JSON.stringify(list, null, 1)); fsyncSync(fd); } finally { closeSync(fd); }
+  renameSync(tmp, file);
+};
+
+// How the owner signs in to a site, when they said so (batcave how). owner: only they can; none: they have no account there.
+export const WAYS = ['password', 'google', 'github', 'apple', 'microsoft', 'email', 'phone', 'owner', 'none'];
+// An agent may leave a note too (by: 'agent'), only of a way in it has just used. That the owner alone can sign in, or has
+// no account, is the owner's to say: a tricked agent could otherwise tell every other agent to stop.
+export const NOTED = ['google', 'github', 'apple', 'microsoft', 'email'];
+
+export class Store {
+  constructor(dir) { this.dir = dir; this.indexFile = join(dir, 'index.json'); this.lockFile = join(dir, 'LOCKED'); }
+
+  async open() {
+    if (!existsSync(join(this.dir, 'key.sealed'))) { await exec(['init', this.dir]); writeFileSync(this.indexFile, '[]', { mode: 0o600 }); }
+    return this;
+  }
+
+  get locked() { return existsSync(this.lockFile); }
+  async lock() { writeFileSync(this.lockFile, new Date().toISOString(), { mode: 0o600 }); }
+  async unlock() { rmSync(this.lockFile, { force: true }); }   // owner only (batcave unlock); never an agent command
+
+  index() { return JSON.parse(readFileSync(this.indexFile, 'utf8')); }
+  saveIndex(list) { saveList(this.indexFile, list); }
+
+  // Logins are keyed by exact origin (scheme + host + port) and username.
+  // account= picks one of several: an exact username, a label, or an email domain (account=gmail.com).
+  find(origin, account) {
+    const all = this.index().filter(e => e.origin === origin && !e.keyOnly);   // a key kept for another Mac is not a login
+    if (!account) return all;
+    const a = String(account).toLowerCase();
+    return all.filter(e => e.username === account || e.tag === account || e.username.toLowerCase().endsWith('@' + a));
+  }
+  // How the owner signs in to each site (batcave how): names only, like the index. An entry is the owner's own word, or an
+  // agent's note (by: 'agent'), which the owner's word replaces and an agent can never put in an owner's place.
+  // A damaged list reads as empty for a sign-in, but stops a save: saving must never drop what the owner said.
+  hows(strict = false) { const f = join(this.dir, 'how.json'); try { return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : []; } catch (e) { if (strict) throw new Error('the list of how you sign in (how.json) is damaged, so nothing was changed'); return []; } }
+  how(origin) { return this.hows().find(h => h.origin === origin) || null; }
+  setHows(entries) { const list = this.hows(true).filter(h => !entries.some(e => e.origin === h.origin)); saveList(join(this.dir, 'how.json'), [...list, ...entries.filter(e => e.how)]); }
+
+  async add({ origin, username, secret, tag, madeByAgent = false }) {
+    await exec(['put', this.dir, origin, username], secret);
+    const all = this.index(); const old = all.find(e => e.origin === origin && e.username === username);
+    const list = all.filter(e => e !== old);
+    list.push({ origin, username, tag: tag ?? old?.tag, madeByAgent, added: new Date().toISOString(), ...(old && old.totp ? { totp: true } : {}), ...(old && old.shared ? { shared: true } : {}) });   // a new password keeps its authenticator key, and its label
+    this.saveIndex(list);
+  }
+
+  // Authenticator keys: one per saved login, put in and taken out by the owner only. A key saved while this Mac keeps
+  // keys for other Macs (batcave codes serve) is shared with them, and may have no password next to it (keyOnly).
+  // `remote`, when set, is the other Mac that keeps keys for this one: { has(origin, username), code(origin, username) }.
+  localHas(origin, username) { return this.index().some(e => e.origin === origin && e.username === username && e.totp); }
+  sharedHas(origin, username) { return this.index().some(e => e.origin === origin && e.username === username && e.totp && e.shared); }
+  sharedKeys() { return this.index().filter(e => e.totp && e.shared).map(e => [e.origin, e.username]); }
+  hasCode(origin, username) { return this.localHas(origin, username) || !!this.remote?.has(origin, username); }
+  async setCode(origin, username, key, { share = false } = {}) {
+    const list = this.index(); let e = list.find(x => x.origin === origin && x.username === username);
+    if (!e && !share) throw new Error('no saved login for that site and username: save it first with batcave add');
+    await exec(['put', this.dir, KEYNAME(origin), username], JSON.stringify(key));
+    if (!e) { e = { origin, username, keyOnly: true, added: new Date().toISOString() }; list.push(e); }
+    e.totp = true; if (share) e.shared = true; this.saveIndex(list);
+    return { keyOnly: !!e.keyOnly, shared: !!e.shared };
+  }
+  async dropCode(origin, username) {
+    try { await exec(['del', this.dir, KEYNAME(origin), username]); } catch {}
+    const list = this.index(); const e = list.find(x => x.origin === origin && x.username === username && x.totp);
+    if (!e) return 0;
+    if (e.keyOnly) this.saveIndex(list.filter(x => x !== e)); else { delete e.totp; delete e.shared; this.saveIndex(list); }
+    return 1;
+  }
+  // The code for now, into the gateway's memory only. Never logged, never sent to an agent.
+  async localCode(origin, username, at = Date.now()) {
+    if (this.locked) throw new Error('batcave is locked');
+    return totp(JSON.parse((await exec(['get', this.dir, KEYNAME(origin), username])).toString('utf8')), at);
+  }
+  async code(origin, username, at = Date.now()) {
+    if (this.locked) throw new Error('batcave is locked');
+    if (this.localHas(origin, username) || !this.remote?.has(origin, username)) return this.localCode(origin, username, at);
+    return this.remote.code(origin, username);
+  }
+  // Other sealed secrets (the codes pairing), under names no saved site can have.
+  async seal(name, user, value) { await exec(['put', this.dir, name, user], value); }
+  async unseal(name, user) { return (await exec(['get', this.dir, name, user])).toString('utf8'); }
+  async unsealDel(name, user) { await exec(['del', this.dir, name, user]); }
+
+  // At every start: seal and open a throwaway secret, so a broken chip key or batcave fails loudly, not at first sign-in.
+  async selfTest() {
+    const probe = 'self-test ' + Date.now() + ' ' + Math.random();
+    await exec(['put', this.dir, 'batcave-selftest', 'probe'], probe);
+    const back = (await exec(['get', this.dir, 'batcave-selftest', 'probe'])).toString('utf8');
+    await exec(['del', this.dir, 'batcave-selftest', 'probe']);
+    if (back !== probe) throw new Error('batcave self-test failed');
+  }
+
+  async remove(origin, username) {
+    try { await exec(['del', this.dir, origin, username]); } catch {}
+    try { await exec(['del', this.dir, KEYNAME(origin), username]); } catch {}
+    const list = this.index(); const left = list.filter(e => !(e.origin === origin && e.username === username));
+    this.saveIndex(left); return list.length - left.length;
+  }
+
+  // Documents (batcave docs): ID cards, passports, company papers. docs.json holds the document's name, whose, valid until
+  // and each file's kind and size, never a file's own name (scans often carry the ID number in it); each file and the
+  // document's number are sealed records. Only the owner's channel opens one.
+  // A missing list is empty; a damaged one stops everything, so saving can never drop the documents it couldn't read.
+  docs() { const f = join(this.dir, 'docs.json'); return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : []; }
+  saveDocs(list) { saveList(join(this.dir, 'docs.json'), list); }
+  // whose: undefined = any, '' = the owner's own, else a company or person, matched without case.
+  findDocs(name, whose) {
+    const n = String(name).toLowerCase();
+    return this.docs().filter(d => d.name.toLowerCase() === n && (whose === undefined || d.whose.toLowerCase() === String(whose).toLowerCase()));
+  }
+  async addDoc({ name, whose, until, number, files }) {
+    const old = this.findDocs(name, whose)[0];
+    // A new scan of a document keeps the number saved for it (and who saved it), as it keeps its sites: with the number
+    // gone, an agent could save one of its own, which is allowed only where none is saved.
+    // Read as batcave docs open reads it, so it also works while the batcave is locked, as filing a new scan always did.
+    let carried = false;
+    if (!number && old?.number) {
+      try { number = (await exec(['get', this.dir, DOCNAME(old.id), 'number'])).toString('utf8'); carried = true; }
+      catch { throw new Error(`the number saved for "${name}" could not be read, so nothing was replaced. Add --number and type it again`); }
+    }
+    const id = randomBytes(8).toString('hex');
+    for (const [i, f] of files.entries()) await exec(['put', this.dir, DOCNAME(id), 'file ' + i], f.data);
+    if (number) await exec(['put', this.dir, DOCNAME(id), 'number'], number);
+    // Sites the owner allowed this document on (batcave docs allow) stay with it when the owner replaces its files.
+    const entry = { id, name, whose, until, number: !!number, files: files.map(f => ({ type: f.type, size: f.data.length })), added: new Date().toISOString(), ...(old?.sites?.length ? { sites: old.sites } : {}), ...(carried && old.numberBy ? { numberBy: old.numberBy } : {}) };
+    this.saveDocs([...this.docs().filter(d => !old || d.id !== old.id), entry]);   // callers run one document action at a time
+    if (old) await this.dropDocRecords(old);   // a document saved again under the same name replaces the old one
+    return { replaced: !!old, entry };
+  }
+  async openDoc(d) {
+    const files = [];
+    for (const [i, f] of d.files.entries()) files.push({ ...f, data: await exec(['get', this.dir, DOCNAME(d.id), 'file ' + i], '', DOC_BUFFER) });
+    const number = d.number ? (await exec(['get', this.dir, DOCNAME(d.id), 'number'])).toString('utf8') : '';
+    return { files, number };
+  }
+  // Only the files, for the gateway to hand to its own browser (batcave attach). page: 1-based, or all of them.
+  async docFiles(d, page) {
+    if (this.locked) throw new Error('batcave is locked');
+    const out = [];
+    for (const [i, f] of d.files.entries()) if (!page || page === i + 1) out.push({ type: f.type, page: i + 1, data: await exec(['get', this.dir, DOCNAME(d.id), 'file ' + i], '', DOC_BUFFER) });
+    return out;
+  }
+  // A document's number, saved or changed by the owner for a document that is already there (batcave docs number).
+  // byAgent: an agent put it in (it may, where there was none): remembered until the owner types the number themselves.
+  async setDocNumber(d, number, byAgent = false) {
+    await exec(['put', this.dir, DOCNAME(d.id), 'number'], number);
+    const list = this.docs(), e = list.find(x => x.id === d.id); if (!e) return;
+    e.number = true; if (byAgent) e.numberBy = 'agent'; else delete e.numberBy; this.saveDocs(list);
+  }
+  // Only the number, for the gateway to type into a form itself (batcave fill). Never logged, never sent to an agent.
+  async docNumber(d) {
+    if (this.locked) throw new Error('batcave is locked');
+    return (await exec(['get', this.dir, DOCNAME(d.id), 'number'])).toString('utf8');
+  }
+  // The sites a document may be uploaded on, or have its number typed on. Owner only.
+  allowDocs(ids, origin) { const list = this.docs(); for (const d of list) if (ids.includes(d.id)) d.sites = [...new Set([...(d.sites || []), origin])]; this.saveDocs(list); }
+  stopDocs(origin) { const list = this.docs(); let n = 0; for (const d of list) if (d.sites?.includes(origin)) { d.sites = d.sites.filter(s => s !== origin); if (!d.sites.length) delete d.sites; n++; } if (n) this.saveDocs(list); return n; }
+  async removeDoc(d) { this.saveDocs(this.docs().filter(x => x.id !== d.id)); await this.dropDocRecords(d); }
+  async dropDocRecords(d) {
+    for (const i of d.files.keys()) { try { await exec(['del', this.dir, DOCNAME(d.id), 'file ' + i]); } catch {} }
+    if (d.number) { try { await exec(['del', this.dir, DOCNAME(d.id), 'number']); } catch {} }
+  }
+
+  // Returns the secret into the gateway's memory only. Callers never log it or send it to an agent.
+  async secret(origin, username) {
+    if (this.locked) throw new Error('batcave is locked');
+    return (await exec(['get', this.dir, origin, username])).toString('utf8');
+  }
+}

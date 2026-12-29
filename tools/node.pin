@@ -1,0 +1,21 @@
+# The Node.js build every install runs on: the official Apple silicon build from nodejs.org (Active LTS),
+# checked by this checksum (from nodejs.org's SHASUMS256.txt) and by the Node.js signature at install.
+NODE_VERSION=v26.15.0
+NODE_SHA256=6de622de10ad1bd66a25d6d5d9cef09aafc9b9985a79e83dfa0d52f0c93be406
+# Its size in bytes (curl -sI on that file), only so an update that downloads it can show how far along it is.
+NODE_SIZE=58355930
+# The oldest Google Chrome the batcave's browser may be copied from (signed into each release; Chrome 159 is current
+# on 9 Dec 2026, so one major version back).
+CHROME_MIN=158.0.0.0
+# Windows: the official Node.js builds from nodejs.org for the same version (zip; SHASUMS256.txt), checked by these
+# checksums and, after unpacking, by the OpenJS Foundation's Authenticode signature on node.exe (setup/apply-win.mjs).
+NODE_WIN_X64_SHA256=879421a4c4fc4c77a55c8e12ac1e1dadb3c4d4a52292d89d86a853468ba97f53
+NODE_WIN_X64_SIZE=41178511
+NODE_WIN_ARM64_SHA256=bc314197252db356d936f0e3d9c5e6f7fe3440769d1e34360994dae99cbdf32b
+NODE_WIN_ARM64_SIZE=36840146
+# The batcave's browser on Windows: Chrome for Testing from Google's own bucket (the Stable channel on 30 Dec 2026), x64
+# (it runs emulated on an ARM PC; there is no ARM build). Google publishes no checksum for it, so this one was taken from
+# the download at pinning time; the signed manifest carries it, and the installer refuses any other file.
+CHROME_WIN_VERSION=159.0.8154.112
+CHROME_WIN_SHA256=15213afbf51b58d415731ad42d53fac7e2151b534c4325c2b14c5899e9ca9f31
+CHROME_WIN_SIZE=218390088
