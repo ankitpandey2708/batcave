@@ -33,6 +33,7 @@ const SUITES = [
   { name: 'totp', file: 'totp.mjs', same: true },
   { name: 'codes', file: 'codes.mjs', same: true },
   { name: 'sites', file: 'sites.mjs', same: true },
+  { name: 'welcome', file: 'welcome.mjs' },   // the welcome after install, on each system
   { name: 'import-csv', file: 'import-csv.mjs', same: true, needs: ['key', 'chrome'] },
   { name: 'owner', file: 'owner.mjs' },   // Windows: test/owner-win.mjs, which it runs there
   { name: 'agents', file: 'agents.mjs' },

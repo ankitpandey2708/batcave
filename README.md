@@ -4,10 +4,26 @@ Lets AI agents (Claude Code, Codex) sign in to websites, type 2FA codes and hand
 
 **Status:** works on a Mac (Apple silicon, macOS 26+, Google Chrome) and on Windows 11, where some checks on a real PC are still open: [CHECKLIST.md](CHECKLIST.md). Releases come from GitHub, checked against their checksum ([SECURITY.md](SECURITY.md)).
 
+## Install
+
+Mac (Apple silicon), in Terminal:
+
+```
+curl -fsSL https://raw.githubusercontent.com/ankitpandey2708/batcave/main/install.sh | bash
+```
+
+Windows 10 or 11, in PowerShell:
+
+```
+irm https://raw.githubusercontent.com/ankitpandey2708/batcave/main/install.ps1 | iex
+```
+
+It asks once for your password or an administrator's approval, then installs the newest release. Run it again to update or repair. `batcave uninstall` removes it.
+
 ## How it works
 
 - **Sign-ins.** An agent that hits a login page asks Batcave, which types the saved password, and the 2FA code if you saved the site's key. For "Continue with Google" it signs in to Google first. With nothing saved, it tells the agent which other ways in the page has.
-- **The agent never sees the password.** Batcave runs as its own hidden account with its own browser (on Windows, planned: its own service account). It types a password only on the site it was saved for, while the agent's tab is paused. Agents can read, click and type, but can't run code in the page or read the password box.
+- **The agent never sees the password.** Batcave runs as its own hidden account with its own browser (on Windows, a service under its own account). It types a password only on the site it was saved for, while the agent's tab is paused. Agents can read, click and type, but can't run code in the page or read the password box.
 - **Keys stay in the chip.** The Mac's Secure Enclave, or a Windows PC's TPM. A copy of Batcave's files opens on no other machine.
 - **Chrome import.** Your saved Chrome passwords come in sorted: banks, email, cloud, admin, social, shopping and government sites stay out unless you add them. On Windows they come from a file you export from Chrome, deleted after the import.
 - **Documents.** Scans of passports, ID and tax cards, licences and company papers, sealed the same way. On sites you allow, agents upload them or Batcave types their numbers, and the agent never gets the file or the number.

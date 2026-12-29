@@ -43,7 +43,8 @@ function howTo() {
   line([["  It opens the page in Batcave's browser, and Batcave signs in.", '']]);
   line([['  The agent never sees the password.', DIM]]);
   line([]);
-  for (const [c, what] of HOW_TO) line([['  ', ''], [c.padEnd(26), sky + ';1'], [what, DIM]]);
+  const w = Math.max(...HOW_TO.map(([c]) => c.length)) + 2;   // the longest command, then two spaces
+  for (const [c, what] of HOW_TO) line([['  ', ''], [c.padEnd(w), sky + ';1'], [what, DIM]]);
   line([]);
   line([['  Batcave updates itself. batcave help shows everything else.', DIM]]);
 }
