@@ -827,8 +827,9 @@ function docsAllow(head, check = false) {
     const found = store.findDocs(name, whose);
     if (!found.length) return { error: `no document called "${name}"${whose ? ' for ' + whose : ''}. batcave docs lists them. Nothing was allowed` };
     if (found.length > 1) return { error: `there are ${found.length} called "${name}" (${found.map(d => d.whose || 'yours').join(', ')}): add --for <name>, or --for me for yours. Nothing was allowed` };
-    // What goes into Batcave's window is held to the rule for new names: a document filed before it, under a name (or for
-    // a company) that could draw lines of its own there, is not allowed anywhere until it is filed again.
+    // What goes into Batcave's window is held to the rule for names, even for a document already stored: one whose name (or
+    // company) could draw lines of its own there (the file changed behind Batcave's back) is not allowed anywhere.
+    if (!plainName(found[0].name) || (found[0].whose && !docFor(found[0].whose))) return { error: `"${name}" was filed under a name${found[0].whose ? ', or for a company,' : ''} with wide or double spaces or letters that can't be seen: its window could not show you plainly what you are allowing. File it again under a plain name (batcave docs add), remove this one (batcave docs remove), then allow the new one. Nothing was allowed` };
     if ((found[0].sites || []).length >= 50 && !found[0].sites.includes(origin)) return { error: `"${name}" is allowed on 50 sites already: stop one first with batcave docs allow <site> off` };
     ids.push(found[0].id); said.push(found[0].name); theirs.push(found[0].whose); if (!found[0].number) bare.push(found[0].name); if (found[0].numberBy) byAgent.push(found[0].name);
   }
