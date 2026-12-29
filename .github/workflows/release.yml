@@ -1,0 +1,33 @@
+# Publishes a release, started by hand (Actions > release > Run workflow, or: gh workflow run release.yml -f version=0.1.0
+# -f notes="..."). It is built on an Apple-silicon Mac because the release carries the Mac's two Swift helpers
+# (tools/release.sh). It refuses unless test.yml passed on this exact commit of main.
+name: release
+on:
+  workflow_dispatch:
+    inputs:
+      version: { description: 'x.y.z', required: true }
+      notes: { description: "What's new, in plain words (batcave update shows it)", required: true }
+permissions:
+  contents: write
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: main, fetch-depth: 0 }
+      - name: test.yml passed on this commit
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          sha=$(git rev-parse HEAD)
+          ok=$(gh run list -R "$GITHUB_REPOSITORY" --workflow test.yml --commit "$sha" --json conclusion --jq '[.[]|select(.conclusion=="success")]|length')
+          [ "$ok" -gt 0 ] || { echo "test.yml has not passed on $sha"; exit 1; }
+      - name: Build and publish
+        env:
+          GH_TOKEN: '${{ github.token }}'
+          VERSION: '${{ inputs.version }}'
+          NOTES: '${{ inputs.notes }}'
+        run: tools/release.sh "$VERSION" --notes "$NOTES"
