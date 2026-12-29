@@ -1,18 +1,17 @@
 #!/bin/bash
-# Puts a signed Batcave release in place, as root. The first install, every update and `batcave repair` come through here.
-#   apply.sh --release <dir> [--keys <file>] [--instance <name>] [--releases <url>] [--repair]
-# <dir> holds manifest.json, manifest.sig and the tarball the manifest names.
+# Puts a Batcave release in place, as root. The first install, every update and `batcave repair` come through here.
+#   apply.sh --release <dir> [--instance <name>] [--releases <url>] [--repair]
+# <dir> holds manifest.json and the tarball the manifest names, as downloaded from GitHub (Batcave trusts the GitHub
+# account that publishes its releases: SECURITY.md).
 #
-# Nothing changes unless the manifest's two signatures check against the pinned keys (an installed batcave's own; on a
-# first install, the keys the installer carries), the tarball matches the manifest, the version is newer (the same
-# only with --repair), and Node.js and Google Chrome carry their makers' signatures (Chrome's checked before the batcave's
+# Nothing changes unless the tarball matches the manifest's checksum, the version is newer (the same only with --repair), and Node.js and Google Chrome carry their makers' signatures (Chrome's checked before the batcave's
 # copy gets its own name). If the new gateway doesn't answer with every login still there, the old version is put back.
 #
 # What it makes: a hidden account (_batcave) nobody logs in to, and a group with only you in it;
 # /Library/Batcave (the program, root-owned), /Library/Batcave-data (the batcave, the browser profile and the
 # log: the batcave account only), /Library/Batcave-run (the socket agents talk to: the batcave account and your
 # group), /Library/Batcave-update (self-update state: root only); two launch daemons (the gateway, and the
-# hourly check for a signed update); and the `batcave` command in /usr/local/bin.
+# hourly check for an update); and the `batcave` command in /usr/local/bin.
 set -euo pipefail
 # Root's own home and a neutral folder: nothing from the owner's home (~/.curlrc, ~/.magic) may steer what root does.
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME=/var/root
@@ -81,18 +80,17 @@ fetch() {   # fetch <url> <file> <its size, or 0>: download it, while a helper b
   rm -f "$2.coming"; wait "$helper" 2>/dev/null || true
   return "$rc"
 }
-fail() {   # fail [@why] <words>: stop, saying why. The @why word is for the screen: unsigned, mismatch, chrome
+fail() {   # fail [@why] <words>: stop, saying why. The @why word is for the screen: mismatch, chrome
   case "${1:-}" in @*) finish "${1#@}"; shift ;; esac
   warn "Batcave: $*"; exit 1
 }
 # --- progress: end ---
 [ "$(id -u)" = 0 ] || fail "run as root"
 
-REL='' KEYS_ARG='' INST='' RELEASES_ARG='' REPAIR=''
+REL='' INST='' RELEASES_ARG='' REPAIR=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --release) REL=$2; shift 2 ;;
-    --keys) KEYS_ARG=$2; shift 2 ;;
     --instance) INST=$2; shift 2 ;;
     --releases) RELEASES_ARG=$2; shift 2 ;;
     --repair) REPAIR=1; shift ;;
@@ -195,7 +193,7 @@ trap leave EXIT
 
 [ -z "$SCREEN" ] || say "@batcave more $STEPS"
 step release "Checking the release"
-for f in manifest.json manifest.sig; do [ -f "$REL/$f" ] || fail "the release is missing $f"; cp "$REL/$f" "$STAGE/$f"; done
+[ -f "$REL/manifest.json" ] || fail "the release is missing manifest.json"; cp "$REL/manifest.json" "$STAGE/manifest.json"
 V=$(field version "$STAGE/manifest.json" || true)
 [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "the release has no proper version"
 TARBALL=batcave-$V.tar.gz
@@ -203,29 +201,18 @@ TARBALL=batcave-$V.tar.gz
 cp "$REL/$TARBALL" "$STAGE/$TARBALL"
 [ "$(sha "$STAGE/$TARBALL")" = "$(field sha256 "$STAGE/manifest.json")" ] || fail @mismatch "the download does not match its manifest. Nothing changed."
 mkdir "$STAGE/src"
-if [ -f "$CONFIG" ] && [ -f "$APP/release-keys.pub" ]; then
-  # Installed: the root-owned checker and the keys pinned at install. Checked before anything is unpacked.
-  "$APP/gateway/batcavekey" release-verify "$APP/release-keys.pub" "$STAGE/manifest.json" "$STAGE/manifest.sig" >/dev/null \
-    || fail @unsigned "this release is not signed by Batcave's maker. Nothing changed."
-  tar -xzf "$STAGE/$TARBALL" -C "$STAGE/src" --no-same-owner
+tar -xzf "$STAGE/$TARBALL" -C "$STAGE/src" --no-same-owner
+if [ -f "$CONFIG" ]; then   # installed: only a newer version (the same with --repair)
   CUR=$(cat "$APP/VERSION" 2>/dev/null || echo 0.0.0)
   if newer "$V" "$CUR"; then :; elif [ -n "$REPAIR" ] && [ "$V" = "$CUR" ]; then :; else fail "$V is not newer than the installed $CUR. Nothing changed."; fi
-else
-  # First install: the keys the installer carries. Like any installer, this
-  # first step trusts the download; every update after it needs the maker's signature.
-  [ -n "$KEYS_ARG" ] && [ -f "$KEYS_ARG" ] || fail "no release keys to check against"
-  cp "$KEYS_ARG" "$STAGE/keys.pub"
-  tar -xzf "$STAGE/$TARBALL" -C "$STAGE/src" --no-same-owner
-  "$STAGE/src/gateway/batcavekey" release-verify "$STAGE/keys.pub" "$STAGE/manifest.json" "$STAGE/manifest.sig" >/dev/null \
-    || fail @unsigned "this release is not signed by Batcave's maker. Nothing changed."
 fi
 [ -z "$(find "$STAGE/src" -type l)" ] || fail "the release contains links. Nothing changed."
-for f in gateway/server.mjs gateway/batcavekey cli/batcave.mjs cli/batcave-admin.mjs cli/chrome-setup setup/apply.sh setup/batcave-root.sh skill/SKILL.md addon/manifest.json release-keys.pub; do
+for f in gateway/server.mjs gateway/batcavekey cli/batcave.mjs cli/batcave-admin.mjs cli/chrome-setup setup/apply.sh setup/batcave-root.sh skill/SKILL.md addon/manifest.json; do
   [ -f "$STAGE/src/$f" ] || fail "the release is missing $f. Nothing changed."
 done
 file "$STAGE/src/gateway/batcavekey" | grep -q 'Mach-O 64-bit executable arm64' || fail "batcavekey is not an Apple silicon program. Nothing changed."
 if [ -n "$CUR" ] && [ "$CUR" != "$V" ]; then WAS=$CUR; fi
-ok "Batcave ${WAS:+$WAS to }$V, signed by its maker"
+ok "Batcave ${WAS:+$WAS to }$V, matches its checksum"
 
 step parts "Checking Node.js and Google Chrome"
 mkdir -p "$STAGE/app/bin" "$STAGE/app/setup" "$STAGE/app/release"
@@ -244,7 +231,7 @@ else
 fi
 codesign --verify --strict "$STAGE/app/node" && [ "$(team_of "$STAGE/app/node")" = "$NODE_TEAM" ] || fail "Node.js is not the signed Node.js build. Nothing changed."
 [ -d "$CHROME_APP" ] || fail "Google Chrome is not in /Applications. Install it, then run this again."
-# The batcave's browser never goes back to an older Chrome than the one it has, or than the release's signed minimum:
+# The batcave's browser never goes back to an older Chrome than the one it has, or than the release's minimum:
 # /Applications is writable by your account, so an old (still Google-signed) Chrome could be put there.
 MINC=$(field min_chrome "$STAGE/manifest.json" || echo 0); SYSC=$(chrome_version "$CHROME_APP")
 # The batcave's copy goes by its own name. Under Chrome's own name (com.google.Chrome), macOS took the hidden browser for
@@ -290,9 +277,7 @@ step program "Getting Batcave $V ready"
 cp -R "$STAGE/src/gateway" "$STAGE/src/cli" "$STAGE/src/skill" "$STAGE/src/addon" "$STAGE/app/"
 cp "$STAGE/src/setup/apply.sh" "$STAGE/src/setup/batcave-root.sh" "$STAGE/app/setup/"
 cp "$STAGE/src/setup/batcave-root.sh" "$STAGE/app/bin/batcave-root"
-if [ -f "$STAGE/keys.pub" ]; then cp "$STAGE/keys.pub" "$STAGE/app/release-keys.pub"   # a first install pins the installer's keys
-else cp "$STAGE/src/release-keys.pub" "$STAGE/app/release-keys.pub"; fi                  # an update signed by them may carry new ones
-cp "$STAGE/manifest.json" "$STAGE/manifest.sig" "$STAGE/$TARBALL" "$STAGE/app/release/"   # for batcave repair
+cp "$STAGE/manifest.json" "$STAGE/$TARBALL" "$STAGE/app/release/"   # for batcave repair
 printf '%s\n' "$V" > "$STAGE/app/VERSION"
 printf '#!/bin/bash\nBATCAVE_APP=%q BATCAVE_SOCK=%q exec %q --disable-sigusr1 %q "$@"\n' "$APP" "$RUN/gateway.sock" "$APP/node" "$APP/cli/batcave.mjs" > "$STAGE/app/bin/batcave"
 for k in OWNER ACCT USERS_GROUP DATA RUN STATE LABEL LINK RELEASES INST; do printf '%s=%q\n' "$k" "${!k}"; done > "$STAGE/app/config"

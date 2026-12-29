@@ -1,7 +1,7 @@
 // The Windows install, as far as it can be checked without an administrator (CHECKLIST lines 18-22, 32, 34, 35):
 // the service SID and the folders' and pipes' access lists, planted junctions and hard links, the service host (built
 // with Windows' own C# compiler) started, restarted and stopped as a normal process, the gateway's pipes locked down,
-// a test-signed release put in place, updated, rolled back, repaired and removed with a stand-in for the parts of
+// a test release put in place, updated, rolled back, repaired and removed with a stand-in for the parts of
 // Windows that need an administrator (the service, the task, the PATH), and install.ps1's dry run.
 //   TEST_DIR=<empty scratch folder> NODE_ZIP_DIR=<folder with node-v<pin>-win-x64.zip> [CHROME_ZIP=<chrome-win64.zip>] node test/win-install.mjs
 // Windows only. Uses Playwright's Chrome for Testing for the gateway (CHROME=<chrome.exe> to name another). No real TPM
@@ -192,7 +192,7 @@ const alive = pid => { try { process.kill(pid, 0); return true; } catch { return
 }
 
 // ------------------------------------------------------------------------------------------------ releases
-// A .tar.gz and a .zip, written here; a release laid out like GitHub's, signed with throwaway keys.
+// A .tar.gz and a .zip, written here; a release laid out like GitHub's.
 function tar(entries) {
   const blocks = [];
   for (const [name, data, type = '0'] of entries) {
@@ -226,10 +226,6 @@ function zip(files) {   // [name, data, unixMode?]: stored, not compressed
   check('the zip reader refuses a link', (await refusedAs(() => W.unzip(zip([['chrome-win64/l', 'x', 0o120777]]), n => join(DIR, 'z', n)), 'links')) === true);
 }
 
-const KEYS = join(DIR, 'keys'), OTHER_KEYS = join(DIR, 'other-keys');
-const keygen = d => execFileSync(process.execPath, [join(ROOT, 'gateway/batcavekey-win.mjs'), 'release-keygen', d, 'test'], { encoding: 'utf8' });
-if (!existsSync(KEYS + '.pub')) writeFileSync(KEYS + '.pub', keygen(KEYS));
-if (!existsSync(OTHER_KEYS + '.pub')) writeFileSync(OTHER_KEYS + '.pub', keygen(OTHER_KEYS));
 const CACHE = join(DIR, 'cache'); mkdirSync(CACHE, { recursive: true });
 // CHROME_ZIP=<the pinned chrome-win64.zip>: the releases pin the real Chrome for Testing (slower; for a release an
 // administrator then installs for real). Otherwise a small stand-in with the same names.
@@ -237,11 +233,11 @@ const CHROME_V = PIN.CHROME_WIN_VERSION, fakeChrome = process.env.CHROME_ZIP ? r
 writeFileSync(join(CACHE, 'chrome-win64.zip'), fakeChrome);
 if (existsSync(NODE_ZIP)) copyFileSync(NODE_ZIP, join(CACHE, NODE_ZIP.split(/[\\/]/).pop()));
 const sha = b => createHash('sha256').update(b).digest('hex');
-function release(out, v, { keys = KEYS, broken = false, nodeSha = PIN.NODE_WIN_X64_SHA256 } = {}) {
+function release(out, v, { broken = false, nodeSha = PIN.NODE_WIN_X64_SHA256 } = {}) {
   const files = [];
   const add = (dir, under) => { for (const f of readdirSync(join(ROOT, dir), { withFileTypes: true })) { if (f.isDirectory()) add(join(dir, f.name), under); else if (/\.(mjs|cs|md|json|js|html|css|png|svg)$/.test(f.name)) files.push([join(dir, f.name).replaceAll('\\', '/'), readFileSync(join(ROOT, dir, f.name))]); } };
   for (const d of ['gateway', 'cli', 'skill', 'addon', 'setup']) add(d);
-  files.push(['release-keys.pub', readFileSync(keys + '.pub')], ['VERSION', v + '\n']);
+  files.push(['VERSION', v + '\n']);
   const T = tar(broken ? files.filter(([n]) => n !== 'gateway/service-win.mjs') : files);
   const nurl = `https://nodejs.org/dist/${PIN.NODE_VERSION}/node-${PIN.NODE_VERSION}-win`;
   const m = { name: 'batcave', version: v, tarball: `batcave-${v}.tar.gz`, sha256: sha(T),
@@ -250,8 +246,7 @@ function release(out, v, { keys = KEYS, broken = false, nodeSha = PIN.NODE_WIN_X
   for (const d of [join(out, 'latest', 'download'), join(out, 'download', 'v' + v)]) mkdirSync(d, { recursive: true });
   const rel = join(out, 'download', 'v' + v);
   writeFileSync(join(rel, `batcave-${v}.tar.gz`), T); writeFileSync(join(rel, 'manifest.json'), JSON.stringify(m));
-  writeFileSync(join(rel, 'manifest.sig'), execFileSync(process.execPath, [join(ROOT, 'gateway/batcavekey-win.mjs'), 'release-sign', keys, join(rel, 'manifest.json')], { encoding: 'utf8' }));
-  for (const f of ['manifest.json', 'manifest.sig']) copyFileSync(join(rel, f), join(out, 'latest', 'download', f));
+  copyFileSync(join(rel, 'manifest.json'), join(out, 'latest', 'download', 'manifest.json'));
   return rel;
 }
 
@@ -281,18 +276,19 @@ else {
   const L = W.layout(o), sys = standIn(L), lines = [], base = { ...o, sys, cache: CACHE, out: l => lines.push(l), answerMs: 1500 };
   const r010 = release(REL, '0.1.0');
   check('pinned: the Node.js zip matches tools/node.pin', sha(readFileSync(NODE_ZIP)) === PIN.NODE_WIN_X64_SHA256);
-  check('a first install needs the owner\'s account', (await refusedAs(() => W.apply({ ...base, release: r010, keys: KEYS + '.pub' }), 'bad')) === true);
-  check('a release signed by other keys is refused, and nothing is installed', (await refusedAs(() => W.apply({ ...base, release: r010, keys: OTHER_KEYS + '.pub', ownerSid: ME }), 'unsigned')) === true && !existsSync(L.app));
+  check('a first install needs the owner\'s account', (await refusedAs(() => W.apply({ ...base, release: r010 }), 'bad')) === true);
+  const tampered0 = join(DIR, 'rel-tampered0'); cpSync(r010, tampered0, { recursive: true }); writeFileSync(join(tampered0, 'batcave-0.1.0.tar.gz'), tar([['x', 'y']]));
+  check('a first install of a tarball that doesn\'t match its manifest is refused, and nothing is installed', (await refusedAs(() => W.apply({ ...base, release: tampered0, ownerSid: ME }), 'mismatch')) === true && !existsSync(L.app));
   const bad = release(join(DIR, 'rel-badnode'), '0.1.0', { nodeSha: '0'.repeat(64) });
-  check('a Node.js that doesn\'t match its pin is refused', (await refusedAs(() => W.apply({ ...base, release: bad, keys: KEYS + '.pub', ownerSid: ME }), 'mismatch')) === true && !existsSync(L.app));
-  let r = await W.apply({ ...base, release: r010, keys: KEYS + '.pub', ownerSid: ME, ownerName: 'test\\owner' }).catch(e => e);
+  check('a Node.js that doesn\'t match its pin is refused', (await refusedAs(() => W.apply({ ...base, release: bad, ownerSid: ME }), 'mismatch')) === true && !existsSync(L.app));
+  let r = await W.apply({ ...base, release: r010, ownerSid: ME, ownerName: 'test\\owner' }).catch(e => e);
   check('a first install puts 0.1.0 in place', r.version === '0.1.0', r.message || lines.join('\n'));
   const cfg = JSON.parse(readFileSync(join(L.app, 'config.json'), 'utf8'));
   check('config.json: the layout, the owner\'s SID, the service and its SID', cfg.owner.sid === ME && cfg.data === L.data && cfg.downloads === L.downloads && cfg.sock === L.sock && cfg.service === 'Batcave-test' && cfg.serviceSid === W.serviceSid('Batcave-test') && cfg.releases === '');
   check('node.exe from the pinned zip, with the OpenJS Foundation\'s signature', W.nodeSigned(join(L.app, 'node.exe')) && spawnSync(join(L.app, 'node.exe'), ['--version'], { encoding: 'utf8' }).stdout.trim() === PIN.NODE_VERSION);
   check('the service host compiled into APP, the pinned Chrome for Testing in APP\\chrome', existsSync(join(L.app, 'BatcaveService.exe')) && existsSync(join(L.app, 'chrome', 'chrome-win64', `${CHROME_V}.manifest`)));
-  check('the release kept for repair, the first install\'s keys pinned, batcave.cmd for the PATH',
-    existsSync(join(L.app, 'release', 'batcave-0.1.0.tar.gz')) && readFileSync(join(L.app, 'release-keys.pub'), 'utf8') === readFileSync(KEYS + '.pub', 'utf8') && readFileSync(join(L.app, 'bin', 'batcave.cmd'), 'utf8').includes(L.sock));
+  check('the release kept for repair, batcave.cmd for the PATH',
+    existsSync(join(L.app, 'release', 'batcave-0.1.0.tar.gz')) && readFileSync(join(L.app, 'bin', 'batcave.cmd'), 'utf8').includes(L.sock));
   check('the service made and started, the folders given their lists, the task and the PATH', ['dir Batcave-test', 'dir data', 'dir state', 'dir downloads', 'service Batcave-test', 'start', 'task', 'path add', 'firewall add'].every(c => sys.calls.includes(c)), sys.calls.join(', '));
   check('downloads in place has the owner\'s read-and-delete entry', helper('sddl', L.downloads).stdout.includes(`(A;;0x1200e9;;;${ME})`));
   check('no stage folder is left behind', readdirSync(PF).filter(f => f.startsWith('.')).length === 0, readdirSync(PF));
@@ -301,7 +297,7 @@ else {
   check('repair puts the installed release in place again, keeping its Chrome', r.version === '0.1.0' && lines.some(l => l.includes('keeping the batcave\'s own Chrome')), r.message || lines.join('\n'));
   const r011 = release(REL, '0.1.1'); sys.calls.length = 0;
   r = await W.apply({ ...base, release: r011 }).catch(e => e);
-  check('an update to 0.1.1, checked against the installed keys', r.version === '0.1.1' && r.was === '0.1.0' && readFileSync(join(L.app, 'VERSION'), 'utf8').trim() === '0.1.1', r.message);
+  check('an update to 0.1.1', r.version === '0.1.1' && r.was === '0.1.0' && readFileSync(join(L.app, 'VERSION'), 'utf8').trim() === '0.1.1', r.message);
   check('the update stops the service before the swap and starts it after', sys.calls.indexOf('stop') < sys.calls.indexOf('start') && sys.calls.indexOf('stop') >= 0);
   const r012 = release(join(DIR, 'rel-2'), '0.1.2');
   sys.answer = () => ({ version: readFileSync(join(L.app, 'VERSION'), 'utf8').trim() === '0.1.2' ? 'dev' : '0.1.1', logins: 3 });
@@ -312,7 +308,7 @@ else {
   check('a new version that answers with fewer logins: the old one is put back', r === true && readFileSync(join(L.app, 'VERSION'), 'utf8').trim() === '0.1.1', r);
   sys.answer = null;
   const tampered = join(DIR, 'rel-tampered'); cpSync(r012, tampered, { recursive: true }); writeFileSync(join(tampered, 'batcave-0.1.2.tar.gz'), tar([['x', 'y']]));
-  check('a tarball that doesn\'t match its signed manifest is refused', (await refusedAs(() => W.apply({ ...base, release: tampered }), 'mismatch')) === true);
+  check('a tarball that doesn\'t match its manifest is refused', (await refusedAs(() => W.apply({ ...base, release: tampered }), 'mismatch')) === true);
   const broken = release(join(DIR, 'rel-broken'), '0.1.3', { broken: true });
   check('a release missing a part is refused before anything changes', (await refusedAs(() => W.apply({ ...base, release: broken }), 'bad')) === true && readFileSync(join(L.app, 'VERSION'), 'utf8').trim() === '0.1.1');
   spawnSync(S32('icacls.exe'), [join(L.app, 'config.json'), '/grant', '*S-1-5-32-545:(W)']);
@@ -323,13 +319,13 @@ else {
   const runApply = async x => { const m = await import(pathToFileURL(join(x, 'setup', 'apply-win.mjs')).href + '?' + Date.now()); try { await m.apply({ ...base, release: join(x, '..') }); return 0; } catch (e) { lines.push(e.message); return 1; } };
   release(REL, '0.1.4');
   r = await W.update({ ...base, runApply }).catch(e => e);
-  check('batcave update: the newest signed release, applied by its own apply-win.mjs', r === 'updated' && readFileSync(join(L.app, 'VERSION'), 'utf8').trim() === '0.1.4', r.message || r);
+  check('batcave update: the newest release, applied by its own apply-win.mjs', r === 'updated' && readFileSync(join(L.app, 'VERSION'), 'utf8').trim() === '0.1.4', r.message || r);
   check('...and logged', readFileSync(join(L.state, 'update.log'), 'utf8').includes('updated 0.1.1 -> 0.1.4'));
   r = await W.update({ ...base, runApply }).catch(e => e);
   check('when it is the newest, it says so', r === 'newest', r.message || r);
-  release(REL, '0.1.5', { keys: OTHER_KEYS });
-  r = await refusedAs(() => W.update({ ...base, runApply }), 'unsigned');
-  check('an update not signed by the pinned keys is refused', r === true && readFileSync(join(L.app, 'VERSION'), 'utf8').trim() === '0.1.4' && readFileSync(join(L.state, 'update.log'), 'utf8').includes('refused'), r);
+  const r015 = release(REL, '0.1.5'); writeFileSync(join(r015, 'batcave-0.1.5.tar.gz'), tar([['x', 'y']]));
+  r = await refusedAs(() => W.update({ ...base, runApply }), 'mismatch');
+  check('an update whose download doesn\'t match its manifest is refused', r === true && readFileSync(join(L.app, 'VERSION'), 'utf8').trim() === '0.1.4' && readFileSync(join(L.state, 'update.log'), 'utf8').includes('refused'), r);
   W.updates(false, base);
   check('updates off: the hourly task does nothing', (await W.update({ ...base, mode: 'background', runApply })) === 'off');
   W.updates(true, base);
@@ -340,7 +336,7 @@ else {
   check('one update at a time', (await W.update({ ...base, mode: 'background', runApply })) === 'busy');
   rmSync(join(L.state, 'lock'), { recursive: true });
   // As setup/batcave-root.mjs calls it: { app, data, state, downloads, mode, say, warn }, an exit code back.
-  release(REL, '0.1.4');   // the newest is a properly signed one again
+  release(REL, '0.1.4');   // the newest is a whole one again
   const said = [], owner = mode => ({ app: L.app, data: L.data, state: L.state, downloads: L.downloads, mode, say: t => said.push(t), warn: t => said.push('! ' + t), sys });
   check('the owner side\'s update: exit code 0, and it says it is the newest', (await W.apply(owner('update'))) === 0 && said.some(t => /0\.1\.4 is the newest/.test(t)), said.join(' | '));
   check('the owner side\'s repair: exit code 0', (await W.apply(owner('repair'))) === 0 && readFileSync(join(L.app, 'VERSION'), 'utf8').trim() === '0.1.4', said.join(' | '));
@@ -356,16 +352,13 @@ else {
 // ------------------------------------------------------------------------------------------------ install.ps1
 {
   const REL = join(DIR, 'rel'), ps1 = join(ROOT, 'install.ps1');
-  const run = (more = {}) => spawnSync(S32('WindowsPowerShell\\v1.0\\powershell.exe'), ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1], { encoding: 'utf8', env: { ...ENV, BATCAVE_DRYRUN: '1', BATCAVE_RELEASES: pathToFileURL(join(DIR, 'rel-ps')).href, BATCAVE_KEYS_FILE: KEYS + '.pub', BATCAVE_CACHE: CACHE, ...more }, timeout: 300000 });
+  const run = (more = {}) => spawnSync(S32('WindowsPowerShell\\v1.0\\powershell.exe'), ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1], { encoding: 'utf8', env: { ...ENV, BATCAVE_DRYRUN: '1', BATCAVE_RELEASES: pathToFileURL(join(DIR, 'rel-ps')).href, BATCAVE_CACHE: CACHE, ...more }, timeout: 300000 });
   release(join(DIR, 'rel-ps'), '0.2.0');
   let x = run();
-  check('install.ps1 (dry run): checks the PC, downloads the release, checks Node.js and the signatures, installs nothing', /signed by its maker/.test(x.stdout) && /Dry run finished \(exit 0\)/.test(x.stdout) && /administrator/.test(x.stdout), x.stdout + x.stderr);
-  x = run({ BATCAVE_KEYS_FILE: OTHER_KEYS + '.pub' });
-  check('install.ps1 (dry run): a release not signed by the keys it carries is refused', /not signed by its maker/.test(x.stdout) && /exit 1/.test(x.stdout), x.stdout + x.stderr);
+  check('install.ps1 (dry run): checks the PC, downloads the release, checks it and Node.js, installs nothing', /matches its checksum/.test(x.stdout) && /Dry run finished \(exit 0\)/.test(x.stdout) && /administrator/.test(x.stdout), x.stdout + x.stderr);
   const t = join(DIR, 'rel-ps', 'download', 'v0.2.0', 'batcave-0.2.0.tar.gz'); writeFileSync(t, Buffer.concat([readFileSync(t), Buffer.from('x')]));
   x = run();
   check('install.ps1 (dry run): a tarball that doesn\'t match its manifest is refused', /does not match its manifest/.test(x.stdout), x.stdout + x.stderr);
-  check('install.ps1 embeds the same keys as release-keys.pub', readFileSync(ps1, 'utf8').includes(readFileSync(join(ROOT, 'release-keys.pub'), 'utf8').trim()));
 }
 
 {

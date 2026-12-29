@@ -12,7 +12,7 @@ Lets AI agents (Claude Code, Codex) sign in to websites, type 2FA codes and hand
 - **Chrome import.** Your saved Chrome passwords come in sorted: banks, email, cloud, admin, social, shopping and government sites stay out unless you add them. On Windows they come from a file you export from Chrome, deleted after the import.
 - **Documents.** Scans of passports, ID and tax cards, licences and company papers, sealed the same way. On sites you allow, agents upload them or Batcave types their numbers, and the agent never gets the file or the number.
 - **Agents use it unprompted.** A short note in every Claude Code and Codex chat, plus a check in Claude Code that speaks up when a page wants a sign-in. `batcave nudges off` removes both.
-- **Updates.** Daily, and only to a signed release.
+- **Updates.** Daily, from this repository's GitHub releases, checked against each release's checksum.
 
 ## Commands
 

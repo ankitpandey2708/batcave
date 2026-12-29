@@ -30,7 +30,6 @@ const SUITES = [
   ...parts('chrome', 'chrome.mjs', 7, { needs: ['key', 'chrome'], same: true }),
   { name: 'outside', file: 'outside.mjs', needs: ['key', 'chrome'] },
   { name: 'batcavekey', file: 'batcavekey.mjs', needs: ['key', 'enclave'] },   // the Mac's own helper: a real Secure Enclave
-  { name: 'release', file: 'release.mjs', needs: ['key', 'enclave'] },   // signs with the Mac's key helper there
   { name: 'totp', file: 'totp.mjs', same: true },
   { name: 'codes', file: 'codes.mjs', same: true },
   { name: 'sites', file: 'sites.mjs', same: true },

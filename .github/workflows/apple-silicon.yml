@@ -1,5 +1,5 @@
-# The parts an Intel Mac can't check (test.yml's Mac job runs on one): the Mac's key helper in the Secure Enclave, release
-# signing with it, and a gateway that keeps its store with the real key. On GitHub's Apple-silicon Mac, which has been
+# The parts an Intel Mac can't check (test.yml's Mac job runs on one): the Mac's key helper in the Secure Enclave, and a
+# gateway that keeps its store with the real key. On GitHub's Apple-silicon Mac, which has been
 # short since November 2026: a workflow of its own, so a job GitHub cancels for want of a Mac never marks test.yml's run.
 # Make it required again once GitHub has Macs to spare.
 name: apple-silicon
@@ -35,6 +35,6 @@ jobs:
           key: chrome-${{ runner.os }}-${{ runner.arch }}-${{ env.PLAYWRIGHT_VERSION }}
       - run: npx -y "playwright@$PLAYWRIGHT_VERSION" install chromium
       - name: The Secure Enclave parts (REQUIRE_ENCLAVE fails the job if this Mac has none, rather than skipping them)
-        run: node tools/test.mjs batcavekey release gateway-1
+        run: node tools/test.mjs batcavekey gateway-1
         env:
           REQUIRE_ENCLAVE: '1'

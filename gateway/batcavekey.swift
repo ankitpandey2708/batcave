@@ -17,17 +17,8 @@
 //   batcavekey del    <dir> <origin> <username>
 //   batcavekey rewrap <dir>                      new chip keys, data key re-sealed; secrets untouched
 //   batcavekey info   <dir>                      algorithm labels, no secrets
-//
-// Release signatures (so an installed batcave only updates to a release its maker signed):
-//   batcavekey release-keygen <dir> [test]           two signing keys made inside this Mac's chip (ML-DSA-65 + P-256),
-//                                                  usable only with Touch ID, on this Mac (test: no prompt);
-//                                                  prints the public keys file
-//   batcavekey release-sign   <dir> <manifest>       prints the signature file (one Touch ID; the prompt names the
-//                                                  version, commit and tarball, read from the manifest it signs)
-//   batcavekey release-verify <keys> <manifest> <sig> exit 0 only if BOTH signatures check
 import CryptoKit
 import Foundation
-import LocalAuthentication
 
 let KEK_LABEL = "agent-vault kek v1 mlkem768+p256 hkdf-sha256 aes-256-gcm"
 let REC_LABEL = "agent-vault rec v1 aes-256-gcm"
@@ -105,88 +96,7 @@ struct Batcave {
     }
 }
 
-let KEYS_LABEL = "vault release keys v1 mldsa65+p256"
-let SIG_LABEL = "vault release sig v1 mldsa65+p256"
-
-// A text file: comment lines (#) and one base64 body.
-func readB64(_ path: String) throws -> Data {
-    let t = try String(contentsOfFile: path, encoding: .utf8)
-    let body = t.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.hasPrefix("#") }.joined()
-    guard let d = Data(base64Encoded: body) else { throw CocoaError(.fileReadCorruptFile) }
-    return d
-}
-func releaseMessage(_ manifest: Data) -> Data { pack([Data(SIG_LABEL.utf8), manifest]) }
-
-@available(macOS 26.0, *)
-func releaseKeygen(_ dir: String, test: Bool) throws {
-    let fm = FileManager.default
-    try fm.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-    guard !fm.fileExists(atPath: url(dir, "mldsa.key").path) else { die("release keys already exist in \(dir)") }
-    let ml: SecureEnclave.MLDSA65.PrivateKey; let ec: SecureEnclave.P256.Signing.PrivateKey
-    if test {
-        ml = try SecureEnclave.MLDSA65.PrivateKey(); ec = try SecureEnclave.P256.Signing.PrivateKey()
-        try write(Data("test keys: no Touch ID".utf8), url(dir, "test"))
-    } else {
-        var err: Unmanaged<CFError>?
-        guard let ac = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage, .biometryAny], &err) else { die("access control: \(String(describing: err))") }
-        ml = try SecureEnclave.MLDSA65.PrivateKey(accessControl: ac); ec = try SecureEnclave.P256.Signing.PrivateKey(accessControl: ac)
-    }
-    try write(ml.dataRepresentation, url(dir, "mldsa.key")); try write(ec.dataRepresentation, url(dir, "p256.key"))
-    print("# Batcave release keys: ML-DSA-65 (post-quantum) + P-256. A release installs only if both signatures check.")
-    print(pack([Data(KEYS_LABEL.utf8), ml.publicKey.rawRepresentation, ec.publicKey.rawRepresentation]).base64EncodedString())
-}
-
-@available(macOS 26.0, *)
-func releaseSign(_ dir: String, _ manifestPath: String) throws {
-    let manifest = try Data(contentsOf: URL(fileURLWithPath: manifestPath))
-    let msg = releaseMessage(manifest)
-    // The Touch ID prompt says what is being signed, read from the very bytes that get signed.
-    let m = (try? JSONSerialization.jsonObject(with: manifest)) as? [String: Any] ?? [:]
-    let field = { (k: String) in (m[k] as? String) ?? "?" }
-    let what = "sign Batcave \(field("version")), commit \(field("commit").prefix(7)), tarball \(field("sha256").prefix(12))"
-    let mlBlob = try Data(contentsOf: url(dir, "mldsa.key")), ecBlob = try Data(contentsOf: url(dir, "p256.key"))
-    let ml: SecureEnclave.MLDSA65.PrivateKey; let ec: SecureEnclave.P256.Signing.PrivateKey
-    if FileManager.default.fileExists(atPath: url(dir, "test").path) {
-        ml = try SecureEnclave.MLDSA65.PrivateKey(dataRepresentation: mlBlob); ec = try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: ecBlob)
-    } else {
-        // One Touch ID for both keys. Touch ID only: a typed password could come from anything that has seen it.
-        let ctx = LAContext(); ctx.localizedReason = what
-        let done = DispatchSemaphore(value: 0); var ok = false; var why = ""
-        ctx.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: what) { s, e in ok = s; why = e.map { "\($0)" } ?? ""; done.signal() }
-        done.wait()
-        guard ok else { die("not signed: \(why)") }
-        ml = try SecureEnclave.MLDSA65.PrivateKey(dataRepresentation: mlBlob, authenticationContext: ctx)
-        ec = try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: ecBlob, authenticationContext: ctx)
-    }
-    let s1 = try ml.signature(for: msg), s2 = try ec.signature(for: msg).rawRepresentation
-    print("# Batcave release signature: ML-DSA-65 + P-256 over the manifest.")
-    print(pack([Data(SIG_LABEL.utf8), s1, s2]).base64EncodedString())
-}
-
-@available(macOS 26.0, *)
-func releaseVerify(_ keysPath: String, _ manifestPath: String, _ sigPath: String) -> Bool {
-    guard let k = try? unpack(readB64(keysPath)), k.count == 3, String(data: k[0], encoding: .utf8) == KEYS_LABEL,
-          let s = try? unpack(readB64(sigPath)), s.count == 3, String(data: s[0], encoding: .utf8) == SIG_LABEL,
-          let manifest = try? Data(contentsOf: URL(fileURLWithPath: manifestPath)),
-          let mlPub = try? MLDSA65.PublicKey(rawRepresentation: k[1]), let ecPub = try? P256.Signing.PublicKey(rawRepresentation: k[2]),
-          let ecSig = try? P256.Signing.ECDSASignature(rawRepresentation: s[2]) else { return false }
-    let msg = releaseMessage(manifest)
-    return mlPub.isValidSignature(s[1], for: msg) && ecPub.isValidSignature(ecSig, for: msg)
-}
-
 guard #available(macOS 26.0, *) else { die("needs macOS 26 (post-quantum CryptoKit)") }
-switch CommandLine.arguments.dropFirst().first ?? "" {
-case "release-verify":
-    let r = CommandLine.arguments; guard r.count == 5 else { die("usage: batcavekey release-verify <keys> <manifest> <sig>", 2) }
-    if releaseVerify(r[2], r[3], r[4]) { print("ok"); exit(0) } else { die("bad signature") }
-case "release-keygen":
-    let r = CommandLine.arguments; guard r.count == 3 || (r.count == 4 && r[3] == "test") else { die("usage: batcavekey release-keygen <dir> [test]", 2) }
-    do { try releaseKeygen(r[2], test: r.count == 4) } catch { die("failed: \(error)") }; exit(0)
-case "release-sign":
-    let r = CommandLine.arguments; guard r.count == 4 else { die("usage: batcavekey release-sign <dir> <manifest>", 2) }
-    do { try releaseSign(r[2], r[3]) } catch { die("failed: \(error)") }; exit(0)
-default: break
-}
 guard SecureEnclave.isAvailable else { die("this Mac has no Secure Enclave") }
 let a = CommandLine.arguments
 guard a.count >= 3 else { die("usage: batcavekey init|put|get|del|rewrap|info <dir> [origin username]", 2) }

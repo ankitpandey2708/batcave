@@ -2,9 +2,8 @@
 // setup/batcave-root.sh) and the real `batcave update` can run from start to end inside one scratch folder, as you.
 //
 // What is real: both scripts, word for word except the three folders they write to (/Library, /Applications and
-// /usr/local/bin become folders inside the scratch folder); releases built and signed by tools/release.sh with
-// throwaway keys; the signature check (batcavekey), tar, plutil, shasum, curl reading those releases; the `batcave`
-// command and its screen.
+// /usr/local/bin become folders inside the scratch folder); releases built by tools/release.sh; tar, plutil,
+// shasum, curl reading those releases; the `batcave` command and its screen.
 // What is a stand-in: the commands that only root or a real Mac can answer (the hidden account, launchd, code
 // signatures, file owners, Node.js from nodejs.org, Google Chrome, the gateway's answer), in stubs.sh, which bash
 // loads by itself (BASH_ENV). sudo is a script that runs the root side as you with those stand-ins loaded.
@@ -144,9 +143,9 @@ function openWorld(dir) {
     // What a run of the real command gets: a home of its own, the stand-in sudo, and the pace it should go at.
     env: (more = {}) => ({ PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: join(SB, 'home'), BATCAVE_SUDO_TEST: join(SB, 'sudo'), FAKE_SLEEP: '0', ...more }),
     // The release the updater finds as the newest. A fresh check: the once-a-day mark is cleared.
-    serve(v) { rmSync(join(REL, 'latest/download'), { recursive: true, force: true }); mkdirSync(join(REL, 'latest/download'), { recursive: true }); for (const f of ['manifest.json', 'manifest.sig']) cpSync(join(REL, 'download', 'v' + v, f), join(REL, 'latest/download', f)); rmSync(join(STATE, 'checked'), { force: true }); },
-    // The newest release, changed after it was signed.
-    tamper(v) { world.serve(v); const f = join(REL, 'latest/download/manifest.json'); writeFileSync(f, readFileSync(f, 'utf8').replace(`"version":"${v}"`, '"version":"9.9.9"')); },
+    serve(v) { rmSync(join(REL, 'latest/download'), { recursive: true, force: true }); mkdirSync(join(REL, 'latest/download'), { recursive: true }); cpSync(join(REL, 'download', 'v' + v, 'manifest.json'), join(REL, 'latest/download', 'manifest.json')); rmSync(join(STATE, 'checked'), { force: true }); },
+    // The newest release, its manifest's checksum no longer that of its tarball.
+    tamper(v) { world.serve(v); const f = join(REL, 'latest/download/manifest.json'); writeFileSync(f, readFileSync(f, 'utf8').replace(/"sha256":"[0-9a-f]*"/, `"sha256":"${'0'.repeat(64)}"`)); },   // the first sha256 is the tarball's
     version: () => { try { return readFileSync(join(APP, 'VERSION'), 'utf8').trim(); } catch { return ''; } },
     running: () => existsSync(join(SB, 'launchd/club.udayan.batcave.t')),
     // Stage folders an update left behind (there should be none), and the moment a paused swap has reached.
@@ -188,7 +187,7 @@ function openWorld(dir) {
   return world;
 }
 
-// Builds the world in an empty folder: four signed test releases (0.0.1; 0.0.2 with notes; 0.0.3 whose gateway can't
+// Builds the world in an empty folder: four test releases (0.0.1; 0.0.2 with notes; 0.0.3 whose gateway can't
 // start; 0.0.4 on a newer Node.js, which an update then has to download), then a first install of 0.0.1 by the real
 // apply.sh.
 export function makeWorld(dir) {
@@ -206,7 +205,7 @@ export function makeWorld(dir) {
 
   // The program as it is in this folder, with the two setup scripts' folders moved.
   for (const d of ['gateway', 'cli', 'setup', 'skill', 'addon', 'tools']) cpSync(join(ROOT, d), join(SB, 'src', d), { recursive: true });
-  for (const f of ['LICENSE', 'release-keys.pub']) cpSync(join(ROOT, f), join(SB, 'src', f));
+  cpSync(join(ROOT, 'LICENSE'), join(SB, 'src', 'LICENSE'));
   for (const f of ['setup/apply.sh', 'setup/batcave-root.sh']) writeFileSync(join(SB, 'src', f), moved(readFileSync(join(ROOT, f), 'utf8'), SB));
 
   // Node.js: a stand-in under the pinned version's name, with its own checksum and size in the releases built from here on.
@@ -226,10 +225,9 @@ export function makeWorld(dir) {
   w('shim/swiftc', `#!/bin/bash\ncase "$2" in\n  */batcavekey.swift) [ -x "${ROOT}/gateway/batcavekey" ] && exec cp "${ROOT}/gateway/batcavekey" "$4" ;;\n  */chrome-setup.swift) [ -x "${ROOT}/cli/chrome-setup" ] && exec cp "${ROOT}/cli/chrome-setup" "$4" ;;\nesac\nexec /usr/bin/swiftc "$@"\n`, 0o755);
 
   // Three releases, where a test copy of Batcave looks for them.
-  const REL = join(SB, 'Library/Batcave-testrel'), release = (v, ...more) => sh([join(SB, 'src/tools/release.sh'), v, '--test', join(SB, 'keys'), '--out', REL, ...more]);
+  const REL = join(SB, 'Library/Batcave-testrel'), release = (v, ...more) => sh([join(SB, 'src/tools/release.sh'), v, '--test', '--out', REL, ...more]);
   release('0.0.1'); release('0.0.2', '--notes', NOTES); release('0.0.3', '--broken');
   pinNode('v99.0.0'); release('0.0.4', '--notes', 'A newer Node.js inside.');
-  cpSync(join(SB, 'keys.pub'), join(REL, 'keys.pub'));
 
   // sudo: runs the root side as you, with the stand-ins. FAKE_ASK makes it ask for a password first, the way sudo
   // does: on the terminal itself, not on its output.
@@ -249,10 +247,9 @@ exec /usr/bin/env -i PATH="$PATH" HOME="$HOME" SUDO_USER="$(/usr/bin/id -un)" BA
 
   // The first install: what install.sh does as root after its download, with the real apply.sh from the release.
   const D = join(SB, 'first'); mkdirSync(D);
-  for (const f of ['manifest.json', 'manifest.sig', 'batcave-0.0.1.tar.gz']) cpSync(join(REL, 'download/v0.0.1', f), join(D, f));
-  cpSync(join(SB, 'keys.pub'), join(D, 'keys.pub'));
+  for (const f of ['manifest.json', 'batcave-0.0.1.tar.gz']) cpSync(join(REL, 'download/v0.0.1', f), join(D, f));
   execFileSync('/usr/bin/tar', ['-xzf', join(D, 'batcave-0.0.1.tar.gz'), '-C', D, 'setup/apply.sh']);
-  const first = spawnSync('/bin/bash', [join(D, 'setup/apply.sh'), '--release', D, '--keys', join(D, 'keys.pub'), '--instance', 't'], { env, encoding: 'utf8' });
+  const first = spawnSync('/bin/bash', [join(D, 'setup/apply.sh'), '--release', D, '--instance', 't'], { env, encoding: 'utf8' });
   world.first = { status: first.status, stdout: first.stdout, stderr: first.stderr, writes: world.accountWrites() };
   if (first.status !== 0 || world.version() !== '0.0.1' || !APP) throw new Error(`screen-world: the first install failed (${first.status}):\n${first.stdout}${first.stderr}`);
   mkdirSync(join(SB, 'snap'));

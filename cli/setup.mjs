@@ -131,7 +131,7 @@ export async function welcome({ app, sock }) {
     const rows = [
       s ? [['  ✓ ', teal], ['Runs in its own hidden Mac account and browser', ''], ['  · agents can\'t read either', DIM]]
         : [['  ! ', amber], ['The batcave did not answer', ''], ['  · batcave repair', DIM]],
-      [['  ✓ ', teal], ['Updates itself once a day', ''], ['  · only releases signed by its maker', DIM]],
+      [['  ✓ ', teal], ['Updates itself once a day', ''], ['  · from GitHub, checked against its checksum', DIM]],
     ];
     if (s?.logins) rows.push([['  ✓ ', teal], [plural(s.logins, 'saved login'), '']]);
     if (other) rows.push([['  ! ', amber], [`"batcave" here runs ${other}`, ''], [`  · use ${app}/bin/batcave`, DIM]]);

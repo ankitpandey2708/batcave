@@ -22,17 +22,12 @@
 //   node batcavekey-win.mjs info   <dir>                      algorithm labels, no secrets
 //   node batcavekey-win.mjs forget <dir>                      removes the TPM key (an uninstall): the batcave can't be opened again
 //
-// Release signatures, as on the Mac (ML-DSA-65 + P-256, both must check):
-//   node batcavekey-win.mjs release-verify <keys> <manifest> <sig>
-//   node batcavekey-win.mjs release-keygen <dir> test     test keys only (software, in files): real release keys are made
-//   node batcavekey-win.mjs release-sign   <dir> <manifest>   and used on the maker's Mac, behind Touch ID
-//
 // Tests: BATCAVEKEY_SOFTWARE=1 puts a software RSA key (a file in the batcave folder) in place of the TPM and skips DPAPI,
 // for machines with no TPM (GitHub's). A batcave made so says so in its label and opens only with the same setting.
 
 import { spawnSync } from 'node:child_process';
 import { constants, createCipheriv, createDecipheriv, createHash, createPrivateKey, createPublicKey, decapsulate, encapsulate,
-  generateKeyPairSync, hkdfSync, privateDecrypt, publicEncrypt, randomBytes, sign, verify } from 'node:crypto';
+  generateKeyPairSync, hkdfSync, privateDecrypt, publicEncrypt, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -40,8 +35,6 @@ const SOFT = process.env.BATCAVEKEY_SOFTWARE === '1';
 const KEK_LABEL = 'batcave kek v1 mlkem768+tpm-rsa2048-oaep256+dpapi hkdf-sha256 aes-256-gcm';
 const KEK_LABEL_SOFT = 'batcave kek v1 mlkem768+software-rsa2048-oaep256 (tests only) hkdf-sha256 aes-256-gcm';
 const REC_LABEL = 'agent-vault rec v1 aes-256-gcm';   // the Mac's own: the records are the same
-const KEYS_LABEL = 'vault release keys v1 mldsa65+p256';
-const SIG_LABEL = 'vault release sig v1 mldsa65+p256';
 
 const die = (m, c = 1) => { process.stderr.write(m + '\n'); process.exit(c); };
 const write = (file, data) => { writeFileSync(file + '.new', data, { mode: 0o600 }); renameSync(file + '.new', file); };
@@ -170,50 +163,11 @@ function get(dir, origin, user) {
   return open(dataKey(dir), f[1], aad(origin, user));
 }
 
-// ---------------------------------------------------------------------------------------------------- release signatures
-
-const readB64 = path => Buffer.from(readFileSync(path, 'utf8').split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#')).join(''), 'base64');
-const releaseMessage = manifest => pack([SIG_LABEL, manifest]);
-const p256Public = raw => createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: raw.subarray(0, 32).toString('base64url'), y: raw.subarray(32, 64).toString('base64url') }, format: 'jwk' });
-const mldsaPublic = raw => createPublicKey({ key: { kty: 'AKP', alg: 'ML-DSA-65', pub: raw.toString('base64url') }, format: 'jwk' });
-
-export function releaseVerify(keysPath, manifestPath, sigPath) {
-  try {
-    const k = unpack(readB64(keysPath)), s = unpack(readB64(sigPath));
-    if (k.length !== 3 || String(k[0]) !== KEYS_LABEL || s.length !== 3 || String(s[0]) !== SIG_LABEL || k[2].length !== 64 || s[2].length !== 64) return false;
-    const msg = releaseMessage(readFileSync(manifestPath));
-    return verify(null, msg, mldsaPublic(k[1]), s[1]) && verify('sha256', msg, { key: p256Public(k[2]), dsaEncoding: 'ieee-p1363' }, s[2]);
-  } catch { return false; }
-}
-
-function releaseKeygen(dir) {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (existsSync(join(dir, 'mldsa.key'))) die(`release keys already exist in ${dir}`);
-  const ml = generateKeyPairSync('ml-dsa-65'), ec = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-  write(join(dir, 'test'), 'test keys: in files, no Touch ID');
-  write(join(dir, 'mldsa.key'), ml.privateKey.export({ format: 'der', type: 'pkcs8' }));
-  write(join(dir, 'p256.key'), ec.privateKey.export({ format: 'der', type: 'pkcs8' }));
-  const j = ec.publicKey.export({ format: 'jwk' });
-  console.log('# Batcave release keys: ML-DSA-65 (post-quantum) + P-256. A release installs only if both signatures check.');
-  console.log(pack([KEYS_LABEL, ml.publicKey.export({ format: 'raw-public' }), Buffer.concat([Buffer.from(j.x, 'base64url'), Buffer.from(j.y, 'base64url')])]).toString('base64'));
-}
-function releaseSign(dir, manifestPath) {
-  if (!existsSync(join(dir, 'test'))) die('release keys made on a Mac sign only there, behind Touch ID');
-  const msg = releaseMessage(readFileSync(manifestPath)), key = f => createPrivateKey({ key: readFileSync(join(dir, f)), format: 'der', type: 'pkcs8' });
-  console.log('# Batcave release signature: ML-DSA-65 + P-256 over the manifest.');
-  console.log(pack([SIG_LABEL, sign(null, msg, key('mldsa.key')), sign('sha256', msg, { key: key('p256.key'), dsaEncoding: 'ieee-p1363' })]).toString('base64'));
-}
-
 // ---------------------------------------------------------------------------------------------------- the command
 
 const readStdin = () => { try { return readFileSync(0); } catch { return Buffer.alloc(0); } };
 
 export function main(a) {
-  switch (a[0]) {
-    case 'release-verify': if (a.length !== 4) die('usage: batcavekey release-verify <keys> <manifest> <sig>', 2); if (releaseVerify(a[1], a[2], a[3])) { console.log('ok'); return 0; } die('bad signature');
-    case 'release-keygen': if (a.length !== 3 || a[2] !== 'test') die('usage: batcavekey release-keygen <dir> test (real release keys are made on the maker\'s Mac)', 2); releaseKeygen(a[1]); return 0;
-    case 'release-sign': if (a.length !== 3) die('usage: batcavekey release-sign <dir> <manifest>', 2); releaseSign(a[1], a[2]); return 0;
-  }
   const usage = 'usage: batcavekey init|put|get|del|rewrap|info|forget <dir> [origin username]';
   if (a.length < 2) die(usage, 2);
   const dir = a[1];

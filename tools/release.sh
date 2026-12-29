@@ -1,20 +1,20 @@
 #!/bin/bash
-# Builds a Batcave release, signs it, checks the signature, and publishes it.
-#   tools/release.sh 0.1.0 --notes "what changed"     the real thing: signed with the maker's key (one Touch ID),
-#                                                     uploaded to GitHub Releases from a clean, pushed main. The
-#                                                     notes also go into the signed manifest, and `batcave update`
+# Builds a Batcave release and publishes it. Installs take it from GitHub, checked against the checksum in its manifest
+# (Batcave trusts the GitHub account that publishes it: SECURITY.md).
+#   tools/release.sh 0.1.0 --notes "what changed"     the real thing: uploaded to GitHub Releases from a clean, pushed main. The
+#                                                     notes also go into the manifest, and `batcave update`
 #                                                     shows them as "What's new": plain words, for the people who use it
-#   tools/release.sh 0.0.1 --test <keydir> --out <dir> a test release, signed with throwaway keys, written to <dir>
+#   tools/release.sh 0.0.1 --test --out <dir>         a test release, written to <dir>
 #                                                     laid out like GitHub (<dir>/latest/download, <dir>/download/v…)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 fail() { echo "release: $*" >&2; exit 1; }
 V=${1:-}; [ $# -gt 0 ] && shift
-[[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "usage: tools/release.sh <x.y.z> [--notes text | --test <keydir> --out <dir>]"
-KEYDIR="$HOME/.config/batcave-release" OUT='' TEST='' NOTES='' BROKEN=''
+[[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "usage: tools/release.sh <x.y.z> [--notes text | --test --out <dir>]"
+OUT='' TEST='' NOTES='' BROKEN=''
 while [ $# -gt 0 ]; do
   case "$1" in
-    --test) TEST=1; KEYDIR=$2; shift 2 ;;
+    --test) TEST=1; shift ;;
     --out) OUT=$2; shift 2 ;;
     --notes) NOTES=$2; shift 2 ;;
     --broken) BROKEN=1; shift ;;
@@ -36,7 +36,7 @@ B=$(mktemp -d "${TMPDIR:-/tmp}/batcave-release.XXXXXX")
 # Tests build from the folder as it is.
 SRC=$B/src; mkdir -p "$SRC"
 if [ -z "$TEST" ]; then COMMIT=$(git rev-parse HEAD); git archive "$COMMIT" | tar -x -C "$SRC"
-else COMMIT=test; cp -R gateway cli setup skill addon tools LICENSE release-keys.pub "$SRC/"; fi
+else COMMIT=test; cp -R gateway cli setup skill addon tools LICENSE "$SRC/"; fi
 mkdir -p "$B/pkg/gateway" "$B/pkg/cli" "$B/pkg/setup" "$B/pkg/skill"
 swiftc -O "$SRC/gateway/batcavekey.swift" -o "$B/pkg/gateway/batcavekey"
 swiftc -O "$SRC/cli/chrome-setup.swift" -o "$B/pkg/cli/chrome-setup"
@@ -45,15 +45,11 @@ cp "$SRC/setup/apply.sh" "$SRC/setup/batcave-root.sh" "$SRC"/setup/*.mjs "$B/pkg
 cp -R "$SRC/setup/win" "$B/pkg/setup/win"   # Windows: the service host, compiled at install by Windows' own C# compiler
 cp "$SRC/LICENSE" "$B/pkg/"; cp -R "$SRC/addon" "$B/pkg/addon"
 sed -i '' "s/\"version\": \"[0-9.]*\"/\"version\": \"$V\"/" "$B/pkg/addon/manifest.json"   # so a Chrome that has it loaded starts the new one
-if [ -n "$TEST" ]; then   # throwaway keys, made once; the test installer is handed <keydir>.pub
-  mkdir -p "$(dirname "$KEYDIR")"; [ -f "$KEYDIR/mldsa.key" ] || "$B/pkg/gateway/batcavekey" release-keygen "$KEYDIR" test > "$KEYDIR.pub"
-  cp "$KEYDIR.pub" "$B/pkg/release-keys.pub"
-else cp "$SRC/release-keys.pub" "$B/pkg/release-keys.pub"; fi
 # Tests only: a release whose gateway can't start, to prove an update that fails is rolled back.
 [ -n "$TEST" ] && [ -n "$BROKEN" ] && echo "throw new Error('broken on purpose (test release)');" >> "$B/pkg/gateway/server.mjs"
 printf '%s\n' "$V" > "$B/pkg/VERSION"
 T=batcave-$V.tar.gz
-COPYFILE_DISABLE=1 tar --no-mac-metadata --uid 0 --gid 0 -czf "$B/$T" -C "$B/pkg" gateway cli setup skill addon release-keys.pub LICENSE VERSION
+COPYFILE_DISABLE=1 tar --no-mac-metadata --uid 0 --gid 0 -czf "$B/$T" -C "$B/pkg" gateway cli setup skill addon LICENSE VERSION
 SHA=$(shasum -a 256 "$B/$T" | awk '{print $1}')
 [[ "${NODE_SIZE:-0}" =~ ^[0-9]+$ ]] || fail "NODE_SIZE in tools/node.pin is not a number"
 # Windows reads node_win (by processor) and chrome_win; a Mac reads node and min_chrome. Each ignores the other's.
@@ -63,23 +59,19 @@ printf '{"name":"batcave","version":"%s","commit":"%s","tarball":"%s","sha256":"
   "$V" "$COMMIT" "$T" "$SHA" "$CHROME_MIN" "$NODE_VERSION" "$NODE_VERSION" "$NODE_VERSION" "$NODE_SHA256" "${NODE_SIZE:-0}" \
   "$NODE_VERSION" "$NW" "$NODE_WIN_X64_SHA256" "$NODE_WIN_X64_SIZE" "$NODE_VERSION" "$NW" "$NODE_WIN_ARM64_SHA256" "$NODE_WIN_ARM64_SIZE" \
   "$CHROME_WIN_VERSION" "$CW" "$CHROME_WIN_SHA256" "$CHROME_WIN_SIZE" > "$B/manifest.json"
-# What is new, in the signed manifest too: `batcave update` shows it after the update (cli/update.mjs). plutil writes
+# What is new, in the manifest too: `batcave update` shows it after the update (cli/update.mjs). plutil writes
 # the words in as proper JSON, whatever is in them. Everything that reads the manifest takes single fields by name
 # (plutil in batcave-root.sh, apply.sh and install.sh), so one more field changes nothing for an older install.
 if [ -n "$NOTES" ]; then plutil -insert notes -string "$NOTES" "$B/manifest.json" || fail "could not put the notes into the manifest"; fi
 [ "$(plutil -extract version raw -o - "$B/manifest.json")" = "$V" ] && [ "$(plutil -extract sha256 raw -o - "$B/manifest.json")" = "$SHA" ] || fail "the manifest does not read back"
-[ -n "$TEST" ] || echo "Touch ID: sign Batcave $V, commit ${COMMIT:0:7}, tarball ${SHA:0:12}"
-"$B/pkg/gateway/batcavekey" release-sign "$KEYDIR" "$B/manifest.json" > "$B/manifest.sig"
-"$B/pkg/gateway/batcavekey" release-verify "$B/pkg/release-keys.pub" "$B/manifest.json" "$B/manifest.sig" >/dev/null || fail "the signature does not check"
-[ -n "$TEST" ] || "$B/pkg/gateway/batcavekey" release-verify release-keys.pub "$B/manifest.json" "$B/manifest.sig" >/dev/null || fail "not signed by the keys in the repo"
 
 if [ -n "$TEST" ]; then
   mkdir -p "$OUT/latest/download" "$OUT/download/v$V"
-  cp "$B/$T" "$B/manifest.json" "$B/manifest.sig" "$OUT/download/v$V/"
-  cp "$B/manifest.json" "$B/manifest.sig" "$OUT/latest/download/"
+  cp "$B/$T" "$B/manifest.json" "$OUT/download/v$V/"
+  cp "$B/manifest.json" "$OUT/latest/download/"
   echo "test release $V in $OUT"
 else
-  gh release create "v$V" "$B/$T" "$B/manifest.json" "$B/manifest.sig" \
+  gh release create "v$V" "$B/$T" "$B/manifest.json" \
     --repo ankitpandey2708/batcave --title "Batcave $V" --notes "$NOTES" --target main
   echo "released $V"
   # The repo's one-line description on GitHub is the README's opening line, so it keeps up as features are added:

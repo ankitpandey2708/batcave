@@ -118,8 +118,7 @@ function reader() {
     [ends('browser', 0, {}), /^good: Batcave 0\.9\.0 is the newest; its browser now has your newer Google Chrome/],
     [ends('busy', 1), /^bad: Another update or repair is running \| Nothing was changed by this one\. Try again in a few minutes\.$/],
     [ends('offline', 1), /^bad: GitHub could not be reached \| Nothing changed\. .*run batcave update again\.$/],
-    [ends('unsigned', 1), /^bad: The release is not signed by Batcave's maker, so it was not installed \| Nothing changed\./],
-    [ends('mismatch', 1), /^bad: The download does not match its signed manifest, so it was not installed \| Nothing changed\./],
+    [ends('mismatch', 1), /^bad: The download does not match its manifest, so it was not installed \| Nothing changed\./],
     [ends('chrome', 1), /^bad: Google Chrome on this Mac is too old for this Batcave \| Nothing changed\. Update Chrome/],
     [ends('kept', 1, { to: '0.9.1', logins: '214' }), /^bad: The update to 0\.9\.1 failed, so Batcave put version 0\.9\.0 back \| It is running again, with your 214 saved logins\./],
     [ends('kept', 1, { to: '0.9.1', logins: '200', before: '214' }), /^bad: The update to 0\.9\.1 failed, so Batcave put version 0\.9\.0 back \| It is running again, but it answers with 200 saved logins: there were 214 before the update\. Run batcave list/],
@@ -131,7 +130,7 @@ function reader() {
     [ends('repaired', 0, { version: '0.9.0', logins: '214', uncounted: '1' }), /^good: Batcave 0\.9\.0 is back in place \| 214 saved logins \| \d+s \| The saved logins could not be counted before this /],
   ];
   const off = want.filter(([got, re]) => !re.test(got)).map(([got]) => got);
-  check(`endings: all ${want.length} are said in plain words (updated, newest, repaired, busy, offline, unsigned, mismatch, Chrome too old, old version put back, logins that could not be counted first, ...)`, off.length === 0, off.join('\n'));
+  check(`endings: all ${want.length} are said in plain words (updated, newest, repaired, busy, offline, mismatch, Chrome too old, old version put back, logins that could not be counted first, ...)`, off.length === 0, off.join('\n'));
 
   // What's new, from the installed manifest.
   const app = join(DIR, 'notes-app'); mkdirSync(join(app, 'release'), { recursive: true });
@@ -158,7 +157,7 @@ async function shell() {
 
   const story = `
 step release "Checking the release"
-ok "Batcave 1.2.3, signed by its maker"
+ok "Batcave 1.2.3, matches its checksum"
 step parts "Checking Node.js and Google Chrome"
 note "keeping the batcave's own Chrome 159.0.1"
 step program "Getting Batcave 1.2.3 ready"
@@ -261,7 +260,7 @@ async function scripts() {
   // The first install, as the installer runs it: the plain lines.
   const first = world.first.stdout;
   check('first install (the real apply.sh): six numbered parts in plain words, then one closing line',
-    /^1 of 6 {2}Checking the release\n {8}Batcave 0\.0\.1, signed by its maker( \(\d+s\))?\n2 of 6 {2}Checking Node\.js and Google Chrome\n {8}downloading Node\.js v[\d.]+\n {8}checking the signature on Google Chrome \(this takes a few seconds\)\n {8}making the batcave's own copy of Google Chrome [\d.]+\n {8}both signed by their makers( \(\d+s\))?\n3 of 6 {2}Getting Batcave 0\.0\.1 ready\n {8}done( \(\d+s\))?\n4 of 6 {2}Checking the batcave's hidden account\n {8}done( \(\d+s\))?\n5 of 6 {2}Putting Batcave 0\.0\.1 in place and starting it\n {8}done( \(\d+s\))?\n6 of 6 {2}Waiting for Batcave 0\.0\.1 to answer\n {8}it answers: 214 saved logins( \(\d+s\))?\nBatcave 0\.0\.1 is in place: 214 saved logins\. It took \d+s\.\n$/.test(first)
+    /^1 of 6 {2}Checking the release\n {8}Batcave 0\.0\.1, matches its checksum( \(\d+s\))?\n2 of 6 {2}Checking Node\.js and Google Chrome\n {8}downloading Node\.js v[\d.]+\n {8}checking the signature on Google Chrome \(this takes a few seconds\)\n {8}making the batcave's own copy of Google Chrome [\d.]+\n {8}both signed by their makers( \(\d+s\))?\n3 of 6 {2}Getting Batcave 0\.0\.1 ready\n {8}done( \(\d+s\))?\n4 of 6 {2}Checking the batcave's hidden account\n {8}done( \(\d+s\))?\n5 of 6 {2}Putting Batcave 0\.0\.1 in place and starting it\n {8}done( \(\d+s\))?\n6 of 6 {2}Waiting for Batcave 0\.0\.1 to answer\n {8}it answers: 214 saved logins( \(\d+s\))?\nBatcave 0\.0\.1 is in place: 214 saved logins\. It took \d+s\.\n$/.test(first)
     && world.first.stderr === '' && !first.includes(ESC) && !/@batcave/.test(first), first + world.first.stderr);
 
   // The hourly self-update and the plain `update`: plain lines, never the screen's marks.
@@ -280,7 +279,7 @@ async function scripts() {
   r = await both('self-update in the background, GitHub out of reach', ['update', '--background'], () => world.offline(true));
   check('self-update in the background, GitHub out of reach: one reason, nothing changed', r.code === 1 && /could not reach/.test(r.err) && r.version === '0.0.1');
   r = await both('self-update in the background, a release changed after signing', ['update', '--background'], () => world.tamper('0.0.2'));
-  check('self-update in the background, a release changed after signing: refused', r.code === 1 && /not signed by Batcave's maker/.test(r.err) && r.version === '0.0.1');
+  check('self-update in the background, a download that doesn\'t match its manifest: refused', r.code === 1 && /does not match its manifest/.test(r.err) && r.version === '0.0.1');
   // When the hourly job installs something, its output file (nobody watches it) gets one line a part and the closing
   // line, as they always were, not what each part found. What went wrong is still all there.
   world.reset(); world.serve('0.0.2'); r = await root(['update', '--background']);
@@ -362,15 +361,15 @@ async function scripts() {
   world.reset(); world.busy(true); r = await root(['repair', '--screen']);
   check('repair while another runs: says so, changes nothing', r.code === 1 && r.out === '@batcave end busy\nAnother update or repair is running; try again in a few minutes.\n', r.out + r.err);
 
-  // What's new travels in the signed manifest, and every reader of the manifest still gets its fields.
+  // What's new travels in the manifest, and every reader of the manifest still gets its fields.
   const m = join(world.REL, 'download/v0.0.2/manifest.json'), field = k => execFileSync('/usr/bin/plutil', ['-extract', k, 'raw', '-o', '-', m], { encoding: 'utf8' }).trim();
-  check('release: the notes are in the signed manifest, and plutil still reads each field an updater takes',
+  check('release: the notes are in the manifest, and plutil still reads each field an updater takes',
     JSON.parse(readFileSync(m, 'utf8')).notes === NOTES && field('version') === '0.0.2' && /^[0-9a-f]{64}$/.test(field('sha256')) && /^https:\/\/nodejs\.org\/dist\//.test(field('node.url')) && /^\d+$/.test(field('node.size')) && field('min_chrome').length > 3);
   const nasty = '--starts "with" dashes, \\ a backslash, $HOME, `ticks`, a tab\there\nand a second line \u2713';
-  execFileSync('/bin/bash', [join(world.SB, 'src/tools/release.sh'), '0.0.5', '--test', join(world.SB, 'keys'), '--out', join(DIR, 'rel5'), '--notes', nasty], { env: { PATH: `${world.SB}/shim:/usr/bin:/bin:/usr/sbin:/sbin`, HOME: join(world.SB, 'home'), TMPDIR: join(world.SB, 'tmp') } });
+  execFileSync('/bin/bash', [join(world.SB, 'src/tools/release.sh'), '0.0.5', '--test', '--out', join(DIR, 'rel5'), '--notes', nasty], { env: { PATH: `${world.SB}/shim:/usr/bin:/bin:/usr/sbin:/sbin`, HOME: join(world.SB, 'home'), TMPDIR: join(world.SB, 'tmp') } });
   const m5 = join(DIR, 'rel5/download/v0.0.5');
-  check('release: notes with quotes, backslashes, dashes and line breaks come through whole, and the signature checks',
-    JSON.parse(readFileSync(join(m5, 'manifest.json'), 'utf8')).notes === nasty && spawnSync(join(ROOT, 'gateway/batcavekey'), ['release-verify', join(world.SB, 'keys.pub'), join(m5, 'manifest.json'), join(m5, 'manifest.sig')]).status === 0);
+  check('release: notes with quotes, backslashes, dashes and line breaks come through whole',
+    JSON.parse(readFileSync(join(m5, 'manifest.json'), 'utf8')).notes === nasty);
 
   // The hidden account is written on a first install and left alone after it. Each write, on a real Mac, brings up
   // "would like to administer your computer", which the hourly update has nobody to answer.
@@ -547,7 +546,7 @@ async function command() {
   r = await batcave(['update']);
   check('batcave update, already the newest: one line, and it does not say "Batcave updated" again', r.code === 0 && r.text === '  ✦ Batcave  v0.0.2  ·  update\n\n  ✓ Batcave 0.0.2 is the newest  · nothing to do' && !r.term.hidden, r.text);
   r = await batcave(['repair']);
-  check('batcave repair on a terminal: the six parts, then "back in place"', r.code === 0 && /^ {2}✦ Batcave {2}v0\.0\.2 {2}· {2}repair\n\n {2}✓ Checking the release {2}· Batcave 0\.0\.2, signed by its maker +\d+s\n/.test(r.text) && /\n\n {2}✓ Batcave 0\.0\.2 is back in place {2}· 214 saved logins {2}· \d+s$/.test(r.text) && !r.term.wrapped, r.text);
+  check('batcave repair on a terminal: the six parts, then "back in place"', r.code === 0 && /^ {2}✦ Batcave {2}v0\.0\.2 {2}· {2}repair\n\n {2}✓ Checking the release {2}· Batcave 0\.0\.2, matches its checksum +\d+s\n/.test(r.text) && /\n\n {2}✓ Batcave 0\.0\.2 is back in place {2}· 214 saved logins {2}· \d+s$/.test(r.text) && !r.term.wrapped, r.text);
 
   // A narrow window: nothing wraps, the words are cut with … and the closing lines are broken at spaces.
   world.reset(); world.serve('0.0.2'); r = await batcave(['update'], { cols: 40 });
@@ -559,7 +558,7 @@ async function command() {
   const ends = async (name, prepare, want, code, args = ['update']) => { world.reset(); prepare(); const x = await batcave(args); check(`batcave update, ${name}`, x.code === code && want.test(x.text) && !x.term.wrapped && !x.term.hidden && world.version() === '0.0.1' && world.running(), `exit ${x.code}\n${x.text}`); return x; };
   await ends('another update running: says so, exit 1', () => world.busy(true), /^ {2}✦ Batcave {2}v0\.0\.1 {2}· {2}update\n\n {2}! Another update or repair is running\n {4}Nothing was changed by this one\. Try again in a few minutes\.$/, 1);
   await ends('GitHub out of reach: the part that failed, why, and that nothing changed', () => world.offline(true), /\n {2}! Asking GitHub for the newest version +\d+s\n {4}curl: \(6\) Could not resolve host: github\.com\n {4}could not reach[^]*\n\n {2}! GitHub could not be reached\n {4}Nothing changed\. Check this Mac's internet, then run batcave update again\.$/, 1);
-  await ends('a release not signed by Batcave\'s maker: refused, in those words', () => world.tamper('0.0.2'), /\n {2}! Asking GitHub for the newest version +\d+s\n {4}the latest release is not signed by Batcave's maker, so it was not\n {4}installed\n\n {2}! The release is not signed by Batcave's maker, so it was not installed\n {4}Nothing changed\./, 1);
+  await ends('a download that doesn\'t match its manifest: refused, in those words', () => world.tamper('0.0.2'), /\n\n {2}! The download does not match its manifest, so it was not installed\n {4}Nothing changed\./, 1);
   await ends('Chrome too old: says what to do', () => { world.serve('0.0.2'); world.chrome('120.0.1.0'); }, /\n {2}! Checking Node\.js and Google Chrome +\d+s\n {4}Google Chrome is older than 158\.0\.0\.0\. Update Chrome, then run this again\.\n\n {2}! Google Chrome on this Mac is too old for this Batcave\n {4}Nothing changed\. Update Chrome \(Chrome menu > About Google Chrome\), then\n {4}run batcave update again\.$/, 1);
   r = await ends('the new version fails: the old one is put back, with the reason under the part that failed', () => world.serve('0.0.3'),
     /\n {2}✓ Putting Batcave 0\.0\.3 in place and starting it +\d+s\n {2}! Waiting for Batcave 0\.0\.3 to answer +\d+s\n {4}The new version did not answer with every login \(before: 214, after: none\)\n {4}Its last errors:\n {4}Error: broken on purpose \(test release\)\n[^]*\n {2}✓ Putting the old version back {2}· The old version is running again\. +\d+s\n\n {2}! The update to 0\.0\.3 failed, so Batcave put version 0\.0\.1 back\n {4}It is running again, with your 214 saved logins\. The lines above say what\n {4}went wrong\.$/, 1);
@@ -574,7 +573,7 @@ async function command() {
   check('sudo asks for the password first: only the header is on the screen until the root side speaks', r.code === 0 && typeof asked === 'string' && asked.replace(/\x1b\[[\d;]*m/g, '').replace(/\r/g, '') === header + 'Password:' && !asked.includes(`${ESC}[?25l`) && /Updated Batcave 0\.0\.1 → 0\.0\.2/.test(r.text) && !r.raw.includes('not-a-real-password'), JSON.stringify(asked));
 
   // No colour, or nobody watching: plain lines, no codes at all.
-  const plainWant = /^Batcave 0\.0\.1: update\nAsking GitHub for the newest version\n {4}Batcave 0\.0\.2 is out( \(\d+s\))?\nDownloading Batcave 0\.0\.2\n {4}it matches its signed manifest( \(\d+s\))?\nChecking the release\n {4}Batcave 0\.0\.1 to 0\.0\.2, signed by its maker( \(\d+s\))?\nChecking Node\.js and Google Chrome\n {4}checking the signature on Google Chrome \(this takes a few seconds\)\n {4}keeping the batcave's own Chrome 159\.0\.7632\.5\n {4}both signed by their makers( \(\d+s\))?\nGetting Batcave 0\.0\.2 ready\n {4}done( \(\d+s\))?\nChecking the batcave's hidden account\n {4}done( \(\d+s\))?\nPutting Batcave 0\.0\.2 in place and starting it\n {4}done( \(\d+s\))?\nWaiting for Batcave 0\.0\.2 to answer\n {4}it answers: 214 saved logins( \(\d+s\))?\n {2}✓ Updated Batcave 0\.0\.1 → 0\.0\.2 {2}· 214 saved logins {2}· \d+s\n\n {2}What's new in 0\.0\.2\n {2}Updates you can watch:/;
+  const plainWant = /^Batcave 0\.0\.1: update\nAsking GitHub for the newest version\n {4}Batcave 0\.0\.2 is out( \(\d+s\))?\nDownloading Batcave 0\.0\.2\n {4}it matches its manifest( \(\d+s\))?\nChecking the release\n {4}Batcave 0\.0\.1 to 0\.0\.2, matches its checksum( \(\d+s\))?\nChecking Node\.js and Google Chrome\n {4}checking the signature on Google Chrome \(this takes a few seconds\)\n {4}keeping the batcave's own Chrome 159\.0\.7632\.5\n {4}both signed by their makers( \(\d+s\))?\nGetting Batcave 0\.0\.2 ready\n {4}done( \(\d+s\))?\nChecking the batcave's hidden account\n {4}done( \(\d+s\))?\nPutting Batcave 0\.0\.2 in place and starting it\n {4}done( \(\d+s\))?\nWaiting for Batcave 0\.0\.2 to answer\n {4}it answers: 214 saved logins( \(\d+s\))?\n {2}✓ Updated Batcave 0\.0\.1 → 0\.0\.2 {2}· 214 saved logins {2}· \d+s\n\n {2}What's new in 0\.0\.2\n {2}Updates you can watch:/;
   for (const [name, opts] of [['NO_COLOR set, on a terminal', { env: { NO_COLOR: '1' } }], ['its output going into a pipe', { pipe: true }], ['a terminal that takes no codes (TERM=dumb)', { env: { TERM: 'dumb' } }]]) {
     world.reset(); world.serve('0.0.2'); r = await batcave(['update'], opts);
     check(`batcave update with ${name}: plain lines, not one code, none past the window's edge`, r.code === 0 && !r.raw.includes(ESC) && !r.term.wrapped && plainWant.test(r.raw.replace(/\r/g, '')) && world.version() === '0.0.2', JSON.stringify(r.raw.slice(0, 600)));

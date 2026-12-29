@@ -2,10 +2,10 @@
 # End to end, as root: the real installer and the installed product, on a second test copy of Batcave (instance t: its
 # own account, folders, daemons and command, batcave-t). Run by test/e2e.sh:
 #   sudo /bin/bash test/e2e-root.sh <work dir made by e2e.sh> <repo>
-# The test releases (signed with throwaway keys) are copied into /Library/Batcave-testrel, a folder only root can
+# The test releases are copied into /Library/Batcave-testrel, a folder only root can
 # write, which is the only place a test copy takes releases from. Root reads the work dir and never writes to it.
-# Checks the walls, a real sign-in on a public practice site, self-updates (newer signed release taken; tampered,
-# other-key and older ones refused; a broken one rolled back; waits while an agent works; off switch), repair, the
+# Checks the walls, a real sign-in on a public practice site, self-updates (newer release taken; one that doesn't
+# match its manifest and older ones refused; a broken one rolled back; waits while an agent works; off switch), repair, the
 # installer run again, and that uninstall leaves nothing. The real batcave (if any) must be untouched.
 set -uo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME=/var/root
@@ -23,14 +23,14 @@ check() { if [ "$2" = 0 ]; then PASSES=$((PASSES+1)); echo "PASS $1${3:+  $3}"; 
 as_user() { sudo -u "$U" "$@"; }
 vt() { local o; o=$(as_user /usr/local/bin/batcave-t "$@" 2>&1); OUTS+="$o"$'\n'; printf '%s' "$o"; }
 ver() { cat "$APP/VERSION" 2>/dev/null; }
-serve() { rm -rf "$TR/latest/download"; mkdir -p "$TR/latest/download"; cp "$1/manifest.json" "$1/manifest.sig" "$TR/latest/download/"; rm -f "$STATE/checked"; }
+serve() { rm -rf "$TR/latest/download"; mkdir -p "$TR/latest/download"; cp "$1/manifest.json" "$TR/latest/download/"; rm -f "$STATE/checked"; }
 # Whatever happens, the test copy and the test release folders are removed at the end.
 trap '[ -d "$APP" ] && /bin/bash "$APP/bin/batcave-root" uninstall --yes >/dev/null 2>&1; rm -rf "$TR" "$SRC"' EXIT
 
 # The test releases, into folders only root can write (copied, never linked).
 rm -rf "$TR" "$SRC"; mkdir -p "$TR" "$SRC"
-cp -R "$W/rel/download" "$TR/"; cp "$W/keys.pub" "$TR/keys.pub"
-cp -R "$W/tampered" "$W/other" "$SRC/"
+cp -R "$W/rel/download" "$TR/"
+cp -R "$W/tampered" "$SRC/"
 chown -R root:wheel "$TR" "$SRC"; chmod -R go-w "$TR" "$SRC"
 serve "$TR/download/v0.0.1"
 
@@ -133,17 +133,15 @@ vt downloads clear="${id:-0}" >/dev/null; vt close tab="$tab" >/dev/null; rm -rf
 
 echo "== self-update"
 serve "$TR/download/v0.0.2"; out=$(/bin/bash "$APP/bin/batcave-root" update 2>&1)
-check "a newer signed release is installed" "$([ "$(ver)" = 0.0.2 ]; echo $?)" "$(ver)"
+check "a newer release is installed" "$([ "$(ver)" = 0.0.2 ]; echo $?)" "$(ver)"
 check "the update kept the batcave's own Chrome copy (no new macOS check)" "$([ "$(chrome_node)" = "$CH0" ]; echo $?)" "$CH0 -> $(chrome_node)"
 st=$(vt status); check "every login kept across the update" "$(printf '%s' "$st" | grep -q '"logins":2,'; echo $?)" "$st"
 tab=$(vt open url="$SITE/login" | sed -n 's/.*"tab":\([0-9]*\).*/\1/p'); r=$(vt login tab="$tab"); vt close tab="$tab" >/dev/null
 check "signing in still works after the update" "$(printf '%s' "$r" | grep -q '"result":"signed_in"'; echo $?)" "$(printf '%s' "$r" | cut -c1-80)"
 serve "$SRC/tampered"; out=$(/bin/bash "$APP/bin/batcave-root" update 2>&1)
-check "a tampered release is refused" "$([ "$(ver)" = 0.0.2 ] && printf '%s' "$out" | grep -q 'not signed'; echo $?)" "$(printf '%s' "$out" | tail -1)"
-serve "$SRC/other/download/v0.0.4"; out=$(/bin/bash "$APP/bin/batcave-root" update 2>&1)
-check "a release signed by other keys is refused" "$([ "$(ver)" = 0.0.2 ] && printf '%s' "$out" | grep -q 'not signed'; echo $?)" "$(printf '%s' "$out" | tail -1)"
+check "a download that doesn't match its manifest is refused" "$([ "$(ver)" = 0.0.2 ] && printf '%s' "$out" | grep -q 'does not match its manifest'; echo $?)" "$(printf '%s' "$out" | tail -1)"
 serve "$TR/download/v0.0.1"; out=$(/bin/bash "$APP/bin/batcave-root" update 2>&1)
-check "an older signed release is not installed" "$([ "$(ver)" = 0.0.2 ]; echo $?)" "$(printf '%s' "$out" | tail -1)"
+check "an older release is not installed" "$([ "$(ver)" = 0.0.2 ]; echo $?)" "$(printf '%s' "$out" | tail -1)"
 out=$(/bin/bash "$APP/setup/apply.sh" --release "$TR/download/v0.0.1" --instance t 2>&1)
 check "apply refuses a downgrade outright" "$([ "$(ver)" = 0.0.2 ] && printf '%s' "$out" | grep -q 'not newer'; echo $?)" "$(printf '%s' "$out" | tail -1)"
 serve "$TR/download/v0.0.3"; out=$(/bin/bash "$APP/bin/batcave-root" update 2>&1)

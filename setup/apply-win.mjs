@@ -1,14 +1,13 @@
-// Puts a signed Batcave release in place on Windows, as an administrator: the first install, every update, repair and
+// Puts a Batcave release in place on Windows, as an administrator: the first install, every update, repair and
 // uninstall come through here (setup/apply.sh and the update parts of setup/batcave-root.sh on a Mac).
 //
-//   node apply-win.mjs apply --release <dir> [--keys <file>] [--owner-sid <SID> --owner-name <name>] [--repair] [--instance <name>]
+//   node apply-win.mjs apply --release <dir> [--owner-sid <SID> --owner-name <name>] [--repair] [--instance <name>]
 //   node apply-win.mjs update [--background | --or-repair] [--instance <name>]     the hourly task runs update --background
 //   node apply-win.mjs repair | uninstall --yes | updates on|off [--instance <name>]
 // An elevated owner command can import apply, update, repair, uninstall and updates instead.
 //
-// Nothing changes unless the manifest's two signatures check against the pinned keys (an installed batcave's own; on a
-// first install, the keys the installer carries), the tarball matches the manifest, the version is newer (the same only
-// with --repair), Node.js matches its pinned checksum and carries the OpenJS Foundation's signature, and Chrome for
+// Releases come from GitHub, and Batcave trusts the GitHub account that publishes them (SECURITY.md). Nothing changes
+// unless the tarball matches the manifest's checksum, the version is newer (the same only with --repair), Node.js matches its pinned checksum and carries the OpenJS Foundation's signature, and Chrome for
 // Testing matches its pinned checksum. If the new gateway doesn't answer with every login still there, the old version
 // is put back.
 //
@@ -31,7 +30,6 @@ import net from 'node:net';
 import { dirname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gunzipSync, inflateRawSync } from 'node:zlib';
-import { releaseVerify } from '../gateway/batcavekey-win.mjs';
 import { door, requestSide } from '../gateway/door.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -167,20 +165,19 @@ export function pins(m) {
   return { node, chrome };
 }
 
-/** Checks a release folder (manifest.json, manifest.sig, batcave-<v>.tar.gz) and returns its manifest. */
-export function checkRelease(dir, { keys, verify = releaseVerify }) {
-  for (const f of ['manifest.json', 'manifest.sig']) if (!existsSync(join(dir, f))) fail('bad', `the release is missing ${f}`);
+/** Checks a release folder (manifest.json, batcave-<v>.tar.gz) and returns its manifest. */
+export function checkRelease(dir) {
+  if (!existsSync(join(dir, 'manifest.json'))) fail('bad', 'the release is missing manifest.json');
   let m; try { m = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')); } catch { fail('bad', 'the release manifest is not readable'); }
   if (!VERSION.test(m.version || '')) fail('bad', 'the release has no proper version');
   const tarball = join(dir, `batcave-${m.version}.tar.gz`);
   if (!existsSync(tarball)) fail('bad', `the release is missing batcave-${m.version}.tar.gz`);
   if (sha256(readFileSync(tarball)) !== m.sha256) fail('mismatch', 'the download does not match its manifest. Nothing changed.');
-  if (!verify(keys, join(dir, 'manifest.json'), join(dir, 'manifest.sig'))) fail('unsigned', 'this release is not signed by Batcave\'s maker. Nothing changed.');
   return { manifest: m, tarball };
 }
 
 export const REQUIRED = ['gateway/server.mjs', 'gateway/batcavekey-win.mjs', 'gateway/service-win.mjs', 'gateway/pipes-win.mjs', 'gateway/door.mjs',
-  'cli/batcave.mjs', 'cli/batcave-admin.mjs', 'cli/owner-win.mjs', 'setup/apply-win.mjs', 'setup/batcave-root.mjs', 'setup/hello-win.mjs', 'setup/allow-win.mjs', 'setup/win/BatcaveService.cs', 'skill/SKILL.md', 'addon/manifest.json', 'release-keys.pub'];
+  'cli/batcave.mjs', 'cli/batcave-admin.mjs', 'cli/owner-win.mjs', 'setup/apply-win.mjs', 'setup/batcave-root.mjs', 'setup/hello-win.mjs', 'setup/allow-win.mjs', 'setup/win/BatcaveService.cs', 'skill/SKILL.md', 'addon/manifest.json'];
 
 // ------------------------------------------------------------------------------------------------ Windows itself
 
@@ -347,7 +344,7 @@ async function download(url, file, allowFile) {
 }
 
 /**
- * Put the release in <opts.release> in place. opts: release, keys (first install), ownerSid and ownerName (first install:
+ * Put the release in <opts.release> in place. opts: release, ownerSid and ownerName (first install:
  * the account of the person who ran the installer, not the administrator who approved it), repair, instance, screen,
  * out (where lines go), and for tests programFiles, programData, sys, cache (a folder of already-downloaded zips).
  * Resolves to { version, was, logins }; throws Refused (with .why) when nothing changed or the old version is back.
@@ -379,21 +376,15 @@ export async function applyRelease(opts) {
   };
   try {
     say.step('release', 'Checking the release');
-    for (const f of readdirSync(opts.release)) if (/^(manifest\.(json|sig)|batcave-\d+\.\d+\.\d+\.tar\.gz)$/.test(f)) copyFileSync(join(opts.release, f), join(STAGE, f));
-    let verify = releaseVerify, keys = opts.keys;
-    if (installed && existsSync(join(L.app, 'release-keys.pub'))) {
-      // Installed: the installed checker and the keys pinned at install, run by the installed Node.js.
-      keys = join(L.app, 'release-keys.pub');
-      verify = (k, m, s) => run(join(L.app, 'node.exe'), [join(L.app, 'gateway', 'batcavekey-win.mjs'), 'release-verify', k, m, s]).status === 0;
-      cur = readFileSync(join(L.app, 'VERSION'), 'utf8').trim();
-    } else if (!keys || !existsSync(keys)) fail('bad', 'no release keys to check against');
-    const { manifest: m, tarball } = checkRelease(STAGE, { keys, verify });
+    for (const f of readdirSync(opts.release)) if (/^(manifest\.json|batcave-\d+\.\d+\.\d+\.tar\.gz)$/.test(f)) copyFileSync(join(opts.release, f), join(STAGE, f));
+    if (installed) cur = readFileSync(join(L.app, 'VERSION'), 'utf8').trim();
+    const { manifest: m, tarball } = checkRelease(STAGE);
     const V = m.version;
     if (installed && !(newer(V, cur) || (opts.repair && V === cur))) fail('older', `${V} is not newer than the installed ${cur}. Nothing changed.`);
     const src = join(STAGE, 'src'); writeEntries(untar(readFileSync(tarball)), src);
     for (const f of REQUIRED) if (!existsSync(join(src, ...f.split('/')))) fail('bad', `the release is missing ${f}. Nothing changed.`);
     if (cur && cur !== V) was = cur;
-    say.ok(`Batcave ${was ? was + ' to ' : ''}${V}, signed by its maker`);
+    say.ok(`Batcave ${was ? was + ' to ' : ''}${V}, matches its checksum`);
 
     say.step('parts', 'Checking Node.js and Chrome for Testing');
     const { node, chrome } = pins(m);
@@ -428,9 +419,8 @@ export async function applyRelease(opts) {
 
     say.step('program', `Getting Batcave ${V} ready`);
     for (const d of ['gateway', 'cli', 'skill', 'addon', 'setup']) cpSync(join(src, d), join(appDir, d), { recursive: true });
-    copyFileSync(installed ? join(src, 'release-keys.pub') : keys, join(appDir, 'release-keys.pub'));   // a first install pins the installer's keys
     mkdirSync(join(appDir, 'release'));
-    for (const f of ['manifest.json', 'manifest.sig', `batcave-${V}.tar.gz`]) copyFileSync(join(STAGE, f), join(appDir, 'release', f));   // for batcave repair
+    for (const f of ['manifest.json', `batcave-${V}.tar.gz`]) copyFileSync(join(STAGE, f), join(appDir, 'release', f));   // for batcave repair
     writeFileSync(join(appDir, 'VERSION'), V + '\n');
     writeFileSync(join(appDir, 'config.json'), JSON.stringify(cfg, null, 2) + '\n');
     mkdirSync(join(appDir, 'bin')); writeFileSync(join(appDir, 'bin', 'batcave.cmd'), batcaveCmd(L));
@@ -530,8 +520,8 @@ function takeLock(L) {
 
 /**
  * batcave update (mode ''), the installer on an installed PC ('or-repair') and the hourly task ('background'): the newest
- * signed release, if it is newer. The new release's own apply-win.mjs does the work, after the installed checker has
- * found the maker's signatures on it. Resolves to what happened: newest, updated, off, busy, later.
+ * release on GitHub, if it is newer. The new release's own apply-win.mjs does the work, once the download matches its
+ * manifest. Resolves to what happened: newest, updated, off, busy, later.
  */
 export async function update(opts = {}) {
   const { L, sys, cfg } = installedConfig(opts), log = logTo(L), mode = opts.mode || '', say = sayer(opts);
@@ -557,13 +547,9 @@ export async function update(opts = {}) {
     say.step('ask', 'Asking GitHub for the newest version');
     const rel = cfg.releases || RELEASES, local = rel.startsWith('file:');
     if (local && !L.instance) fail('offline', 'only a test copy reads releases from a folder');
-    try { for (const f of ['manifest.json', 'manifest.sig']) await download(`${rel}/latest/download/${f}`, join(W, f), local); }
+    try { await download(`${rel}/latest/download/manifest.json`, join(W, 'manifest.json'), local); }
     catch (e) { log(`could not reach ${rel}`); throw e instanceof Refused ? e : new Refused('offline', `could not reach ${rel}`); }
     writeFileSync(join(L.state, 'checked'), '');
-    const verify = (k, m, s) => run(join(L.app, 'node.exe'), [join(L.app, 'gateway', 'batcavekey-win.mjs'), 'release-verify', k, m, s]).status === 0;
-    if (!(opts.verify || verify)(join(L.app, 'release-keys.pub'), join(W, 'manifest.json'), join(W, 'manifest.sig'))) {
-      log('refused: the latest release is not signed by Batcave\'s maker'); fail('unsigned', 'the latest release is not signed by Batcave\'s maker, so it was not installed');
-    }
     const v = JSON.parse(readFileSync(join(W, 'manifest.json'), 'utf8')).version, now = readFileSync(join(L.app, 'VERSION'), 'utf8').trim();
     if (!VERSION.test(v || '')) fail('bad', 'the latest release has no proper version');
     if (!newer(v, now)) {
@@ -575,10 +561,10 @@ export async function update(opts = {}) {
     const T = `batcave-${v}.tar.gz`;
     try { await download(`${rel}/download/v${v}/${T}`, join(W, T), local); } catch (e) { log(`could not download ${v}`); throw e; }
     if (sha256(readFileSync(join(W, T))) !== JSON.parse(readFileSync(join(W, 'manifest.json'), 'utf8')).sha256) {
-      log(`refused ${v}: the download does not match its signed manifest`); fail('mismatch', 'the download does not match its signed manifest');
+      log(`refused ${v}: the download does not match its manifest`); fail('mismatch', 'the download does not match its manifest');
     }
-    say.ok('it matches its signed manifest');
-    // The new release's own apply step runs (it is signed); it checks everything again against the pinned keys.
+    say.ok('it matches its manifest');
+    // The new release's own apply step runs; it checks everything again.
     const x = join(W, 'x'); writeEntries(untar(readFileSync(join(W, T))), x);
     const args = [join(x, 'setup', 'apply-win.mjs'), 'apply', '--release', W, ...(L.instance ? ['--instance', L.instance] : []), ...(opts.screen ? ['--screen'] : [])];
     const code = opts.runApply ? await opts.runApply(x, W)   // tests: the new release's apply, in this process with their stand-in Windows
@@ -658,7 +644,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const a = process.argv.slice(2), cmd = a.shift(), opt = {};
   for (let i = 0; i < a.length; i++) {
     const k = a[i];
-    if (['--release', '--keys', '--instance', '--owner-sid', '--owner-name', '--releases', '--cache'].includes(k)) opt[k.slice(2).replace(/-(\w)/g, (_, c) => c.toUpperCase())] = a[++i];
+    if (['--release', '--instance', '--owner-sid', '--owner-name', '--releases', '--cache'].includes(k)) opt[k.slice(2).replace(/-(\w)/g, (_, c) => c.toUpperCase())] = a[++i];
     else if (k === '--repair') opt.repair = true; else if (k === '--screen') opt.screen = true; else if (k === '--yes') opt.yes = true;
     else if (k === '--background') opt.mode = 'background'; else if (k === '--or-repair') opt.mode = 'or-repair';
     else if (k === 'on' || k === 'off') opt.on = k === 'on';

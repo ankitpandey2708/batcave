@@ -109,13 +109,10 @@ update() {
     proto='=file'
   fi
   get() { curl -q -fsSL --proto "$proto" --proto-redir '=https' --max-time 600 -A batcave-updater -o "$2" "$1"; }
-  if ! get "$RELEASES/latest/download/manifest.json" "$W/manifest.json" || ! get "$RELEASES/latest/download/manifest.sig" "$W/manifest.sig"; then
+  if ! get "$RELEASES/latest/download/manifest.json" "$W/manifest.json"; then
     mark end offline; log "could not reach $RELEASES"; fail "could not reach $RELEASES"
   fi
   touch "$STATE/checked"
-  if ! "$APP/gateway/batcavekey" release-verify "$APP/release-keys.pub" "$W/manifest.json" "$W/manifest.sig" >/dev/null 2>&1; then
-    mark end unsigned; log "refused: the latest release is not signed by Batcave's maker"; fail "the latest release is not signed by Batcave's maker, so it was not installed"
-  fi
   local v cur
   v=$(plutil -extract version raw -o - "$W/manifest.json" 2>/dev/null || true); cur=$(cat "$APP/VERSION")
   [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "the latest release has no proper version"
@@ -125,9 +122,9 @@ update() {
     mark step download "Downloading Batcave $v"
     get "$RELEASES/download/v$v/batcave-$v.tar.gz" "$W/batcave-$v.tar.gz" || { mark end offline; log "could not download $v"; fail "could not download $v"; }
     [ "$(shasum -a 256 "$W/batcave-$v.tar.gz" | awk '{print $1}')" = "$(plutil -extract sha256 raw -o - "$W/manifest.json")" ] \
-      || { mark end mismatch; log "refused $v: the download does not match its signed manifest"; fail "the download does not match its signed manifest"; }
-    mark ok "it matches its signed manifest"
-    # The new release's own apply step runs (it is signed); it checks everything again against the pinned keys.
+      || { mark end mismatch; log "refused $v: the download does not match its manifest"; fail "the download does not match its manifest"; }
+    mark ok "it matches its manifest"
+    # The new release's own apply step runs; it checks everything again.
     mkdir "$W/x"; tar -xzf "$W/batcave-$v.tar.gz" -C "$W/x" --no-same-owner setup/apply.sh
     trap : INT HUP TERM   # apply.sh decides when it can be stopped; this script waits for it, whatever is sent
     if BATCAVE_SCREEN=$SCREEN BATCAVE_BRIEF=$BRIEF /bin/bash "$W/x/setup/apply.sh" --release "$W" ${INST:+--instance "$INST"}; then log "updated $cur -> $v"; else log "update to $v failed; $cur kept"; return 1; fi

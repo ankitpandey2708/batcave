@@ -201,8 +201,7 @@ export function ending(story, { cmd, version, stopped = '' }) {
     case 'newest': if (!failed) return good(`Batcave ${ver(f.version) || here} is the newest`, 'nothing to do'); break;
     case 'busy': return bad('Another update or repair is running', 'Nothing was changed by this one. Try again in a few minutes.');
     case 'offline': return bad('GitHub could not be reached', `Nothing changed. Check this Mac's internet, then run ${ran} again.`);
-    case 'unsigned': return bad("The release is not signed by Batcave's maker, so it was not installed", 'Nothing changed. Batcave only installs a release signed with both of its maker\'s keys.');
-    case 'mismatch': return bad('The download does not match its signed manifest, so it was not installed', `Nothing changed. Run ${ran} again in a while.`);
+    case 'mismatch': return bad('The download does not match its manifest, so it was not installed', `Nothing changed. Run ${ran} again in a while.`);
     case 'chrome': return bad('Google Chrome on this Mac is too old for this Batcave', `Nothing changed. Update Chrome (Chrome menu > About Google Chrome), then run ${ran} again.`);
     case 'kept': return bad(`The update${ver(f.to) ? ' to ' + ver(f.to) : ''} failed, so Batcave put ${here ? 'version ' + here : 'the old version'} back`,
       // The count is what the old version answers with now. Fewer than before the update: said, never passed over.
@@ -215,7 +214,7 @@ export function ending(story, { cmd, version, stopped = '' }) {
   return bad(cmd === 'repair' ? 'The repair did not finish' : 'Batcave was not updated', 'The lines above say why.');
 }
 
-// What is new in the version just installed: the notes in its signed manifest, which the update left readable in
+// What is new in the version just installed: the notes in its manifest, which the update left readable in
 // the program's folder. Cleaned, and never more than a screenful.
 export function whatsNew(app, to, cols = 80) {
   try {
