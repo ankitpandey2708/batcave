@@ -23,18 +23,18 @@ const parts = (name, file, n, more = {}) => Array.from({ length: n }, (_, i) => 
 // runs on a Mac only. win: why it does not pass on Windows yet (it still runs when named: node tools/test.mjs chrome).
 const SUITES = [
   ...parts('gateway', 'run.mjs', 5, { args: runArgs, needs: ['key', 'chrome'] }),
-  { name: 'hostile', file: 'hostile.mjs', needs: ['key', 'chrome'] },
+  { name: 'hostile', file: 'hostile.mjs', same: true, needs: ['key', 'chrome'] },
   { name: 'attach', file: 'attach.mjs', needs: ['key', 'chrome'] },
-  { name: 'answers', file: 'answers.mjs', needs: ['key', 'chrome'] },
-  { name: 'numbers', file: 'numbers.mjs', needs: ['key', 'chrome'] },
-  ...parts('chrome', 'chrome.mjs', 7, { needs: ['key', 'chrome'] }),
+  { name: 'answers', file: 'answers.mjs', same: true, needs: ['key', 'chrome'] },
+  { name: 'numbers', file: 'numbers.mjs', same: true, needs: ['key', 'chrome'] },
+  ...parts('chrome', 'chrome.mjs', 7, { needs: ['key', 'chrome'], same: true }),
   { name: 'outside', file: 'outside.mjs', needs: ['key', 'chrome'] },
   { name: 'batcavekey', file: 'batcavekey.mjs', needs: ['key'] },
   { name: 'release', file: 'release.mjs', needs: ['key'] },
-  { name: 'totp', file: 'totp.mjs' },
-  { name: 'codes', file: 'codes.mjs' },
-  { name: 'sites', file: 'sites.mjs' },
-  { name: 'import-csv', file: 'import-csv.mjs', needs: ['key', 'chrome'] },
+  { name: 'totp', file: 'totp.mjs', same: true },
+  { name: 'codes', file: 'codes.mjs', same: true },
+  { name: 'sites', file: 'sites.mjs', same: true },
+  { name: 'import-csv', file: 'import-csv.mjs', same: true, needs: ['key', 'chrome'] },
   { name: 'owner', file: 'owner.mjs' },   // Windows: test/owner-win.mjs, which it runs there
   { name: 'agents', file: 'agents.mjs' },
   ...parts('screen', 'screen.mjs', 3, { needs: ['key'], mac: 'runs the Mac setup scripts (bash, launchd, dscl stand-ins); the Windows first-run screen is CHECKLIST 33' }),
@@ -79,12 +79,16 @@ have.nodezip = process.env.NODE_ZIP_DIR && existsSync(join(process.env.NODE_ZIP_
 have.notadmin = !WIN || spawnSync('net', ['session'], { stdio: 'ignore', windowsHide: true }).status !== 0 ? true : 'this account is an administrator (as GitHub\'s runners are): the suite checks what an owner who is not one can\'t do (run it on a PC as a normal user)';
 have.chrome = chrome ? true : `no Chrome for Testing in ${browsers} (npx playwright install chromium)`;
 
+// OS_SPECIFIC=1 (GitHub's Mac): only the suites where a Mac differs from Windows. Those marked same test JavaScript that
+// runs alike on both (the add-on, hostile pages, numbers, import, codes, saved sites); Windows runs them on every push.
+// Named on the command line, they still run.
 // SHARD=i/n (GitHub's runners): this machine runs only every n-th suite, from the i-th, so n machines run them all at once.
 // The list is in order of length, so taking every n-th spreads the long ones evenly.
 const [shardI, shardN] = (process.env.SHARD || '1/1').split('/').map(Number);
 const mine = s => SUITES.indexOf(s) % shardN === shardI - 1;
 const why = s => {
   if (!mine(s)) return 'not asked for';
+  if (s.same && process.env.OS_SPECIFIC && !only.length) return 'not asked for';
   if (only.length && !only.some(o => s.name === o || s.name.startsWith(o + '-') || s.file === o || s.file === o + '.mjs')) return 'not asked for';
   if (s.never) return s.never;
   if (s.mac && !MAC) return 'Mac only: ' + s.mac;

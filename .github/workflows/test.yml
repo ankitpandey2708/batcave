@@ -11,6 +11,10 @@ on:
   pull_request:
     paths-ignore: ['**.md']
   workflow_dispatch:
+    inputs:
+      systems:
+        description: 'both, or mac (only the Mac job)'
+        default: both
 permissions:
   contents: read
 concurrency:   # a newer push to a branch other than main stops that branch's run in progress
@@ -23,9 +27,10 @@ jobs:
   test:
     strategy:
       fail-fast: false
+      # Windows: every suite, on three machines at once (~5 min). The Mac: one machine (GitHub's Macs are few, and three at
+      # once wait in a queue), with only the suites where a Mac differs (OS_SPECIFIC in tools/test.mjs): ~8 min.
       matrix:
-        os: [windows-latest, macos-26]
-        shard: [1, 2, 3]   # each system's suites on three machines at once (free on a public repo): ~5 min, not 15
+        include: ${{ fromJSON(inputs.systems == 'mac' && '[{"os":"macos-26","shard":"1/1","specific":"1"}]' || '[{"os":"windows-latest","shard":"1/3","specific":""},{"os":"windows-latest","shard":"2/3","specific":""},{"os":"windows-latest","shard":"3/3","specific":""},{"os":"macos-26","shard":"1/1","specific":"1"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     env:
@@ -76,4 +81,5 @@ jobs:
         shell: bash
         run: node tools/test.mjs
         env:
-          SHARD: ${{ matrix.shard }}/3
+          SHARD: ${{ matrix.shard }}
+          OS_SPECIFIC: ${{ matrix.specific }}
