@@ -29,8 +29,8 @@ const SUITES = [
   { name: 'numbers', file: 'numbers.mjs', same: true, needs: ['key', 'chrome'] },
   ...parts('chrome', 'chrome.mjs', 7, { needs: ['key', 'chrome'], same: true }),
   { name: 'outside', file: 'outside.mjs', needs: ['key', 'chrome'] },
-  { name: 'batcavekey', file: 'batcavekey.mjs', needs: ['key'] },
-  { name: 'release', file: 'release.mjs', needs: ['key'] },
+  { name: 'batcavekey', file: 'batcavekey.mjs', needs: ['key', 'enclave'] },   // the Mac's own helper: a real Secure Enclave
+  { name: 'release', file: 'release.mjs', needs: ['key', 'enclave'] },   // signs with the Mac's key helper there
   { name: 'totp', file: 'totp.mjs', same: true },
   { name: 'codes', file: 'codes.mjs', same: true },
   { name: 'sites', file: 'sites.mjs', same: true },
@@ -66,9 +66,11 @@ if (MAC) {   // build as tools/test.sh does; a build that fails is a failure, no
   // A Mac without a Secure Enclave (a virtual Mac, as GitHub's are) can't make the batcave's keys.
   mkdirSync(join(T, 'probe'));
   const probe = spawnSync(join(ROOT, 'gateway/batcavekey'), ['init', join(T, 'probe')], { encoding: 'utf8' });
-  have.key = probe.status === 0 || !/no Secure Enclave/.test(probe.stderr) ? true : 'this Mac has no Secure Enclave (a virtual Mac): the batcave\'s keys live there';
+  have.enclave = probe.status === 0 || !/no Secure Enclave/.test(probe.stderr) ? true : 'this Mac has no Secure Enclave (a virtual Intel Mac): the Mac\'s key helper needs one';
+  // Without one, the rest still runs, with the software stand-in key the Windows tests use (gateway/store.mjs).
+  have.key = true; if (have.enclave !== true) process.env.BATCAVEKEY_SOFTWARE = '1';
   rmSync(join(T, 'probe'), { recursive: true, force: true });
-} else if (WIN) have.key = true;
+} else if (WIN) have.key = have.enclave = true;
 else have.key = 'Batcave runs on a Mac or Windows';
 // The same search as gateway/browser.mjs findChrome(), here only to say why a suite is skipped.
 const chrome = (() => { try { return readdirSync(browsers).some(d => /^chromium-\d+$/.test(d)); } catch { return false; } })();
@@ -130,7 +132,7 @@ async function run(s) {
   return r;
 }
 
-console.log(`Batcave tests on ${MAC ? 'a Mac' : WIN ? 'Windows' : process.platform}, Node ${process.version}, ${AT_ONCE} at a time${WIN ? (env0.BATCAVEKEY_SOFTWARE ? ', software key (BATCAVEKEY_TPM=1 for the TPM)' : ', the TPM') : ''}`);
+console.log(`Batcave tests on ${MAC ? 'a Mac' : WIN ? 'Windows' : process.platform}, Node ${process.version}, ${AT_ONCE} at a time${MAC && env0.BATCAVEKEY_SOFTWARE ? ', software stand-in key (no Secure Enclave here)' : ''}${WIN ? (env0.BATCAVEKEY_SOFTWARE ? ', software key (BATCAVEKEY_TPM=1 for the TPM)' : ', the TPM') : ''}`);
 const skipped = SUITES.map(s => [s, why(s)]).filter(([, w]) => w);
 const done = await Promise.all(SUITES.filter(s => !why(s)).map(run));
 const said = new Map();   // the parts of one suite skipped for one reason are one line: chrome-1..7
