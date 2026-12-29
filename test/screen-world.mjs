@@ -145,7 +145,8 @@ function openWorld(dir) {
     // The release the updater finds as the newest. A fresh check: the once-a-day mark is cleared.
     serve(v) { rmSync(join(REL, 'latest/download'), { recursive: true, force: true }); mkdirSync(join(REL, 'latest/download'), { recursive: true }); cpSync(join(REL, 'download', 'v' + v, 'manifest.json'), join(REL, 'latest/download', 'manifest.json')); rmSync(join(STATE, 'checked'), { force: true }); },
     // The newest release, its manifest's checksum no longer that of its tarball.
-    tamper(v) { world.serve(v); const f = join(REL, 'latest/download/manifest.json'); writeFileSync(f, readFileSync(f, 'utf8').replace(/"sha256":"[0-9a-f]*"/, `"sha256":"${'0'.repeat(64)}"`)); },   // the first sha256 is the tarball's
+    // Set as a field, not found as text: plutil spaces the JSON out once notes are put in, so text search finds nothing.
+    tamper(v) { world.serve(v); const f = join(REL, 'latest/download/manifest.json'), m = JSON.parse(readFileSync(f, 'utf8')); m.sha256 = '0'.repeat(64); writeFileSync(f, JSON.stringify(m)); },
     version: () => { try { return readFileSync(join(APP, 'VERSION'), 'utf8').trim(); } catch { return ''; } },
     running: () => existsSync(join(SB, 'launchd/club.udayan.batcave.t')),
     // Stage folders an update left behind (there should be none), and the moment a paused swap has reached.

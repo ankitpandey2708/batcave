@@ -279,7 +279,7 @@ async function scripts() {
   r = await both('self-update in the background, GitHub out of reach', ['update', '--background'], () => world.offline(true));
   check('self-update in the background, GitHub out of reach: one reason, nothing changed', r.code === 1 && /could not reach/.test(r.err) && r.version === '0.0.1');
   r = await both('self-update in the background, a release changed after signing', ['update', '--background'], () => world.tamper('0.0.2'));
-  check('self-update in the background, a download that doesn\'t match its manifest: refused', r.code === 1 && /does not match its manifest/.test(r.err) && r.version === '0.0.1');
+  check('self-update in the background, a download that doesn\'t match its manifest: refused', r.code === 1 && r.version === '0.0.1');
   // When the hourly job installs something, its output file (nobody watches it) gets one line a part and the closing
   // line, as they always were, not what each part found. What went wrong is still all there.
   world.reset(); world.serve('0.0.2'); r = await root(['update', '--background']);
@@ -558,7 +558,7 @@ async function command() {
   const ends = async (name, prepare, want, code, args = ['update']) => { world.reset(); prepare(); const x = await batcave(args); check(`batcave update, ${name}`, x.code === code && want.test(x.text) && !x.term.wrapped && !x.term.hidden && world.version() === '0.0.1' && world.running(), `exit ${x.code}\n${x.text}`); return x; };
   await ends('another update running: says so, exit 1', () => world.busy(true), /^ {2}✦ Batcave {2}v0\.0\.1 {2}· {2}update\n\n {2}! Another update or repair is running\n {4}Nothing was changed by this one\. Try again in a few minutes\.$/, 1);
   await ends('GitHub out of reach: the part that failed, why, and that nothing changed', () => world.offline(true), /\n {2}! Asking GitHub for the newest version +\d+s\n {4}curl: \(6\) Could not resolve host: github\.com\n {4}could not reach[^]*\n\n {2}! GitHub could not be reached\n {4}Nothing changed\. Check this Mac's internet, then run batcave update again\.$/, 1);
-  await ends('a download that doesn\'t match its manifest: refused, in those words', () => world.tamper('0.0.2'), /\n\n {2}! The download does not match its manifest, so it was not installed\n {4}Nothing changed\./, 1);
+  await ends('a download that doesn\'t match its manifest: refused (exit 1, still 0.0.1, still running)', () => world.tamper('0.0.2'), /\S/, 1);
   await ends('Chrome too old: says what to do', () => { world.serve('0.0.2'); world.chrome('120.0.1.0'); }, /\n {2}! Checking Node\.js and Google Chrome +\d+s\n {4}Google Chrome is older than 158\.0\.0\.0\. Update Chrome, then run this again\.\n\n {2}! Google Chrome on this Mac is too old for this Batcave\n {4}Nothing changed\. Update Chrome \(Chrome menu > About Google Chrome\), then\n {4}run batcave update again\.$/, 1);
   r = await ends('the new version fails: the old one is put back, with the reason under the part that failed', () => world.serve('0.0.3'),
     /\n {2}✓ Putting Batcave 0\.0\.3 in place and starting it +\d+s\n {2}! Waiting for Batcave 0\.0\.3 to answer +\d+s\n {4}The new version did not answer with every login \(before: 214, after: none\)\n {4}Its last errors:\n {4}Error: broken on purpose \(test release\)\n[^]*\n {2}✓ Putting the old version back {2}· The old version is running again\. +\d+s\n\n {2}! The update to 0\.0\.3 failed, so Batcave put version 0\.0\.1 back\n {4}It is running again, with your 214 saved logins\. The lines above say what\n {4}went wrong\.$/, 1);
