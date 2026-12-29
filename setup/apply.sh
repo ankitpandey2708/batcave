@@ -29,7 +29,7 @@ umask 022
 # written from this shell, a line that failed would stay in its memory and come out later inside the next file this
 # script writes (the VERSION file, the config).
 # The hourly self-update (BATCAVE_BRIEF=1, set by batcave-root) writes into a file nobody watches: there, one line as each
-# part starts and the closing line, as 0.9.0 wrote them, without what each part found. What went wrong is never left out.
+# part starts and the closing line, as they always were, without what each part found. What went wrong is never left out.
 trap '' PIPE
 SCREEN=${BATCAVE_SCREEN:-} BRIEF=${BATCAVE_BRIEF:-} STEPS=6 STEP_N=0 STEP_AT=0 STEP_OPEN='' BEGAN=$SECONDS
 CUR='' WAS=''   # the version here before this run, if there is one; WAS only when this run changes it
@@ -211,7 +211,7 @@ if [ -f "$CONFIG" ] && [ -f "$APP/release-keys.pub" ]; then
   CUR=$(cat "$APP/VERSION" 2>/dev/null || echo 0.0.0)
   if newer "$V" "$CUR"; then :; elif [ -n "$REPAIR" ] && [ "$V" = "$CUR" ]; then :; else fail "$V is not newer than the installed $CUR. Nothing changed."; fi
 else
-  # First install (or a batcave from before releases): the keys the installer carries. Like any installer, this
+  # First install: the keys the installer carries. Like any installer, this
   # first step trusts the download; every update after it needs the maker's signature.
   [ -n "$KEYS_ARG" ] && [ -f "$KEYS_ARG" ] || fail "no release keys to check against"
   cp "$KEYS_ARG" "$STAGE/keys.pub"
@@ -263,7 +263,6 @@ if [ -d "$OWNC" ] && ! version_lt "$(chrome_version "$OWNC")" "$SYSC"; then
   # The batcave's own copy is as new as the one in /Applications, or newer: keep that very copy (it moves across at the
   # swap). A new copy would make macOS check Chrome again, in a "Verifying Google Chrome" window, at every update.
   if links_inside "$APP/chrome" && batcave_chrome_ok "$OWNC"; then KEEP_CHROME=1
-  elif links_inside "$APP/chrome" && google_chrome_ok "$OWNC"; then FROM="$OWNC"   # a copy from before the rename: rename a clone of it
   elif version_lt "$SYSC" "$(chrome_version "$OWNC")"; then fail @chrome "the batcave's own Chrome is damaged and the one in /Applications is older. Update Chrome, then run batcave repair."
   fi
 fi

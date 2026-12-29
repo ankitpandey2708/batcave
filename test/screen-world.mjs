@@ -171,8 +171,6 @@ function openWorld(dir) {
     // Only the owner's Chrome in /Applications (it updated itself), and the version of the batcave's own copy.
     systemChrome(v) { setChrome(join(SB, 'Applications/Google Chrome.app'), v); },
     batcaveChrome: () => execFileSync('/usr/bin/plutil', ['-extract', 'CFBundleShortVersionString', 'raw', '-o', '-', join(APP, 'chrome/Google Chrome.app/Contents/Info.plist')], { encoding: 'utf8' }).trim(),
-    // The updater that is on people's Macs today (0.9.0's), in place of this folder's: it knows nothing of the screen.
-    oldUpdater() { writeFileSync(join(APP, 'bin/batcave-root'), moved(readFileSync(join(ROOT, 'test/old/batcave-root-0.9.0.sh'), 'utf8'), SB), { mode: 0o755 }); },
     // A Mac where Batcave was never installed: only the test releases, Google Chrome and an empty home are there.
     blank() {
       world.reset(); for (const f of readdirSync(join(SB, 'Library'))) if (f !== 'Batcave-testrel') rmSync(join(SB, 'Library', f), { recursive: true, force: true });

@@ -276,7 +276,7 @@ try {
     && byText.r.result === 'needs_code' && byText.r.sent_by === 'text' && /text message to the owner's phone/.test(byText.r.why) && unsaid.r.result === 'needs_code' && unsaid.r.sent_by === undefined, `${byEmail.r.sent_by}, ${byText.r.sent_by}, ${unsaid.r.sent_by}`);
 
   // 8. batcave missing: what agents asked for and the batcave could not sign in to, from its own log, by what would fix it.
-  // Lines as 0.9.0 wrote them (no_login and no more), one site asked five times, one too long ago, one that worked since.
+  // Lines with no_login and no more, one site asked five times, one too long ago, one that worked since.
   const old = (origin, days, result = 'no_login') => appendFileSync(join(DIR, 'log.jsonl'), JSON.stringify({ ts: new Date(Date.now() - days * 864e5).toISOString(), caller: 'pid 1', cmd: 'login', tab: 1, result, origin, why: 'no saved login for this exact site' }) + '\n');
   for (const d of [20, 19, 12, 3, 1]) old('https://asked-five-times.example', d);
   old('https://long-ago.example', 31); old('https://fixed-since.example', 5); old('https://fixed-since.example', 4, 'signed_in'); old('https://in-chrome.example', 2);

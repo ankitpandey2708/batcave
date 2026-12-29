@@ -414,7 +414,7 @@ try {
       `${added.trim().slice(0, 60)}; ${listed.documents?.length} listed; wrong type: ${wrongType.trim().slice(0, 50)}`);
     check('docs: the owner opens one, byte for byte, in a private folder; the number shows only there', same && (NO_MODES || modes === '700/600') && shown.includes('Number: ' + NUMBER) && /there are 2 called "PAN card"/.test(ambiguous),
       `${outFiles.join(', ')}; modes ${modes}; ambiguous: ${ambiguous.trim().slice(0, 50)}`);
-    await sleep(7000);
+    for (let i = 0; i < 28 * SLOWER && folder && existsSync(folder); i++) await sleep(250);   // they go after a few seconds: no longer than needed
     check('docs: the opened copies delete themselves', !!folder && !existsSync(folder), folder);
     let sealedHits = 0; for (const f of readdirSync(join(DIR, 'store'))) if (readFileSync(join(DIR, 'store', f)).includes(MARK) || readFileSync(join(DIR, 'store', f)).includes(NUMBER)) sealedHits++;
     const rm1 = admin(['docs', 'remove', 'PAN card', 'Acme Traders']), rm2 = admin(['docs', 'remove', 'PAN card', 'me']);

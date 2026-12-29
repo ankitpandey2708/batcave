@@ -392,23 +392,6 @@ try {
   check('a new name that would show as blank, with wide or double spaces, unseen marks, tag characters, variation selectors or marks alone is refused when a document is filed, and so is such a company; "yours", "mine", "you" are no company\'s name; ordinary names in any script are taken', WIDE.length === 60
     && blankFiled.every(x => /^ERR .*give the document a name/.test(x)) && forFiled.every(x => /^ERR .*give --for a company or person name/.test(x)) && okStill.every(x => /^Saved /.test(x)) && !(await call('docs')).documents.some(d => d.name === 'Lease'),
     [WIDE, ...BLANK].filter((n, i) => !/^ERR/.test(blankFiled[i])).map(n => JSON.stringify(n)).join(' ') + ' | ' + forFiled.filter(x => !/^ERR/.test(x)).join(' ') + ' | ' + okStill.map(x => x.slice(0, 20)).join(' '));
-  // A document that is ALREADY in the batcave under such a name, from before the rule: the owner still lists, opens, numbers
-  // and removes it. It can't be allowed anywhere: Batcave says to file it again under a plain name. What is printed about it
-  // shows a question mark for each character that would not show.
-  addDoc('Old licence', 'me', 'OLD-7781'); addDoc('Old deed', 'Acme');
-  const OLD1 = 'Old\u3000licence\u3164', OLD2 = 'Old\u00a0deed', FOR2 = 'Acme\u2003\u2003Ltd', renamed = JSON.parse(readFileSync(docsFile, 'utf8')).map(d => d.name === 'Old licence' ? { ...d, name: OLD1 } : d.name === 'Old deed' ? { ...d, name: OLD2, whose: FOR2 } : d);
-  writeFileSync(docsFile, JSON.stringify(renamed));
-  const listedOld = (await call('docs')).documents.filter(d => [OLD1, OLD2].includes(d.name)).length, openedOld = (() => { try { return JSON.parse(admin(['docs', 'open', OLD1, 'me'])); } catch (e) { return { error: String(e) }; } })();
-  const shownOld = (await inTerm(['docs'])).out, saidOld = cli(['docs', 'number', OLD1, '--stdin'], 'X1');
-  const numberedOld = admin(['docs', 'number', OLD2, FOR2], 'DEED-42'), allowOld = [admin(['docs', 'allow-check', A.origin, '-', OLD1]), admin(['docs', 'allow', A.origin, '-', OLD1]), admin(['docs', 'allow', A.origin, FOR2, OLD2])];
-  const removedOld = [admin(['docs', 'remove', OLD1, '-']), admin(['docs', 'remove', OLD2, FOR2])], goneOld = (await call('docs')).documents.filter(d => [OLD1, OLD2].includes(d.name)).length;
-  check('a document already in the batcave under a name the new rule refuses is still listed, opened, numbered and removed by the owner; it cannot be allowed, and Batcave says to file it again; what is printed shows ? for what would not show', listedOld === 2 && openedOld.number === 'OLD-7781' && openedOld.files?.length === 1
-    && numberedOld.startsWith('Saved the number on Old?deed for Acme??Ltd,') && allowOld.every(x => /^ERR batcave: "Old\?(licence\?|deed)" was filed under a name[^\n]* File it again under a plain name \(batcave docs add\)[^\n]* Nothing was allowed\n$/.test(x))
-    && removedOld[0] === 'Removed Old?licence? from the batcave.\n' && removedOld[1] === 'Removed Old?deed for Acme??Ltd from the batcave.\n' && goneOld === 0, JSON.stringify([listedOld, openedOld.error || openedOld.number, numberedOld.slice(0, 50), allowOld[0].slice(0, 80), removedOld]));
-  // The command's own printing, for a person at a terminal, goes by the same list of characters: one helper, wherever it prints.
-  check('the batcave command prints a name or a company with ? for every character that would show as blank or not at all (the same list as the batcave refuses in a new name)', /(^|\n)Old\?licence\?  1 file, number saved/.test(shownOld.replace(/\r/g, '')) && /(^|\n)Old\?deed  \[Acme\?\?Ltd\]  1 file/.test(shownOld.replace(/\r/g, ''))
-    && !/[\u3000\u3164\u00a0\u2003]/.test(shownOld + saidOld) && /"Old\?licence\?" already has a number/.test(saidOld), JSON.stringify([shownOld.split('\n').filter(l => /Old/.test(l)), saidOld.slice(0, 80)]));
-
   admin(['docs', 'allow', A.origin, '-', 'Aadhaar']);   // as it was, for the checks below
   // The window's own script, as it stands in batcave-root.sh: it is read out of the file, checked to be good AppleScript, and
   // run with "say" in place of "show", which gives back the words and shows nothing. Whatever a name holds comes back as text.

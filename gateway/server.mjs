@@ -770,29 +770,23 @@ const DOC_FILE_MAX = 20 << 20, DOC_ALL_MAX = 60 << 20, DOC_BODY_MAX = Math.ceil(
 // blank Braille cell), no variation selector or tag character, and not combining marks alone.
 const UNSEEN = /[\p{Cc}\p{Cf}\p{Cn}\p{Co}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800\ufffc]|(?! )\p{Zs}/u;
 const plainName = n => !UNSEEN.test(n) && !/^ | $| {2}/.test(n) && !/^[\p{M} ]+$/u.test(n) && !/\p{M}{4}/u.test(n);   // four marks stacked on one letter draw out of their line
-// A document that is already in the batcave may carry a name from before that rule (0.9.0 refused only control and reordering
-// characters). It is still found by that name, so its owner can open it, save its number and remove it. Only new names,
-// and the names an allow puts in Batcave's window, are held to the rule above.
-const OLD_CONTROL = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/;
-const oldName = n => typeof n === 'string' && n.trim() && n.length <= 60 && !OLD_CONTROL.test(n) && n !== '-' && n.trim().toLowerCase() !== 'off';   // off is the word that stops a site
-const docName = n => oldName(n) && plainName(n);
+const docName = n => typeof n === 'string' && n.trim() && n.length <= 60 && n !== '-' && n.trim().toLowerCase() !== 'off' && plainName(n);   // off is the word that stops a site
 // A company or a person, never a word for the owner themselves: the window says "(yours)" for the owner's own.
 const YOU = ['owner', '-', 'me', 'mine', 'my', 'you', 'your', 'yours', 'self'];
 const docFor = w => !!w.trim() && w.length <= 40 && plainName(w) && !YOU.includes(w.toLowerCase());
 // whose on the wire: 'me' = the owner's own, '-' = not said (any, when opening), else a company or person.
 const docWhose = w => w === 'me' ? '' : w === '-' || w === undefined ? undefined : String(w);
 let docsQueue = Promise.resolve();   // one document action at a time, so two saves of one name can't both keep theirs
-// fresh: a name that is being given now (filing a document). Otherwise it names a document that is already there.
-function docNames(head, fresh = false) {
+function docNames(head) {
   const name = String(head.name ?? '').trim(), whose = docWhose(head.whose);
-  if (!(fresh ? docName : oldName)(name)) return { error: 'give the document a name of up to 60 characters, like "PAN card"' + (fresh ? ': a plain name, with no wide or double spaces and nothing that can\'t be seen' : '') };
-  if (whose !== undefined && whose !== '' && !(fresh ? docFor(whose) : whose.trim() && whose.length <= 40 && !OLD_CONTROL.test(whose) && !['owner', '-', 'me'].includes(whose.toLowerCase()))) return { error: 'give --for a company or person name of up to 40 characters' };
+  if (!docName(name)) return { error: 'give the document a name of up to 60 characters, like "PAN card": a plain name, with no wide or double spaces and nothing that can\'t be seen' };
+  if (whose !== undefined && whose !== '' && !docFor(whose)) return { error: 'give --for a company or person name of up to 40 characters' };
   return { name, whose };
 }
 // Adding: the owner (through sudo) may replace a document and save its number. An agent may only add a new one,
 // with no number: it can put things in, never change or read what is there.
 async function docsAdd(head, body, { byAgent = false } = {}) {
-  const n = docNames(head, true); if (n.error) return n;
+  const n = docNames(head); if (n.error) return n;
   const { name, whose } = n;
   if (whose === undefined) return { error: 'say whose document it is: yours, or --for <company>' };
   {
@@ -829,13 +823,12 @@ function docsAllow(head, check = false) {
   if (!names.length || names.length > 20) return { error: 'name the documents agents may use there, like "PAN card" (batcave docs lists them), or off to stop' };
   const whose = docWhose(head.whose); const ids = [], said = [], theirs = [], bare = [], byAgent = [];
   for (const raw of names) {
-    const name = raw.trim(); if (!oldName(name)) return { error: `"${raw.slice(0, 60)}" is not a document name` };
+    const name = raw.trim(); if (!docName(name)) return { error: `"${raw.slice(0, 60)}" is not a document name` };
     const found = store.findDocs(name, whose);
     if (!found.length) return { error: `no document called "${name}"${whose ? ' for ' + whose : ''}. batcave docs lists them. Nothing was allowed` };
     if (found.length > 1) return { error: `there are ${found.length} called "${name}" (${found.map(d => d.whose || 'yours').join(', ')}): add --for <name>, or --for me for yours. Nothing was allowed` };
     // What goes into Batcave's window is held to the rule for new names: a document filed before it, under a name (or for
     // a company) that could draw lines of its own there, is not allowed anywhere until it is filed again.
-    if (!plainName(found[0].name) || (found[0].whose && !docFor(found[0].whose))) return { error: `"${name}" was filed under a name${found[0].whose ? ', or for a company,' : ''} with wide or double spaces or letters that can't be seen, which Batcave no longer takes: its window could not show you plainly what you are allowing. File it again under a plain name (batcave docs add), remove this one (batcave docs remove), then allow the new one. Nothing was allowed` };
     if ((found[0].sites || []).length >= 50 && !found[0].sites.includes(origin)) return { error: `"${name}" is allowed on 50 sites already: stop one first with batcave docs allow <site> off` };
     ids.push(found[0].id); said.push(found[0].name); theirs.push(found[0].whose); if (!found[0].number) bare.push(found[0].name); if (found[0].numberBy) byAgent.push(found[0].name);
   }

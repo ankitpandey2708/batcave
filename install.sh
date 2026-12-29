@@ -76,7 +76,7 @@ fi
 if [ -f "$APP/config" ] && [ "$(stat -f %u "$APP/config")" = 0 ] && [ -f "$APP/bin/batcave-root" ] && [ "$(stat -f %u "$APP/bin/batcave-root")" = 0 ]; then
   exec /bin/bash "$APP/bin/batcave-root" update --or-repair
 fi
-# A first install (or a batcave from before releases): download into a folder only root can open, check, apply.
+# A first install: download into a folder only root can open, check, apply.
 D=$(mktemp -d /Library/.Batcave-download.XXXXXX)
 trap 'rm -rf "$D"' EXIT
 get() { curl -q -fsSL --proto "$PROTO" --proto-redir '=https' --max-time 900 -o "$2" "$1"; }
