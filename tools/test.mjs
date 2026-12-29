@@ -68,6 +68,8 @@ if (MAC) {   // build as tools/test.sh does; a build that fails is a failure, no
   const probe = spawnSync(join(ROOT, 'gateway/batcavekey'), ['init', join(T, 'probe')], { encoding: 'utf8' });
   have.enclave = probe.status === 0 || !/no Secure Enclave/.test(probe.stderr) ? true : 'this Mac has no Secure Enclave (a virtual Intel Mac): the Mac\'s key helper needs one';
   // Without one, the rest still runs, with the software stand-in key the Windows tests use (gateway/store.mjs).
+  // REQUIRE_ENCLAVE (the Apple-silicon workflow): the point there is the real key, so none is a failure, not a skip.
+  if (have.enclave !== true && process.env.REQUIRE_ENCLAVE) { console.error(have.enclave); process.exit(1); }
   have.key = true; if (have.enclave !== true) process.env.BATCAVEKEY_SOFTWARE = '1';
   rmSync(join(T, 'probe'), { recursive: true, force: true });
 } else if (WIN) have.key = have.enclave = true;

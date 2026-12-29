@@ -1,0 +1,40 @@
+# The parts an Intel Mac can't check (test.yml's Mac job runs on one): the Mac's key helper in the Secure Enclave, release
+# signing with it, and a gateway that keeps its store with the real key. On GitHub's Apple-silicon Mac, which has been
+# short since November 2026: a workflow of its own, so a job GitHub cancels for want of a Mac never marks test.yml's run.
+# Make it required again once GitHub has Macs to spare.
+name: apple-silicon
+on:
+  push:
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: apple-silicon-${{ github.ref }}
+  cancel-in-progress: true   # only the newest push matters here
+env:
+  PLAYWRIGHT_VERSION: 1.66.1
+  TEST_SLOWER: 3
+jobs:
+  enclave:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Node, the version in tools/node.pin
+        id: pin
+        run: echo "node=$(sed -n 's/^NODE_VERSION=v//p' tools/node.pin)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ steps.pin.outputs.node }}
+      - run: sw_vers && swiftc --version
+      - name: Chrome for Testing, kept between runs
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/ms-playwright
+          key: chrome-${{ runner.os }}-${{ runner.arch }}-${{ env.PLAYWRIGHT_VERSION }}
+      - run: npx -y "playwright@$PLAYWRIGHT_VERSION" install chromium
+      - name: The Secure Enclave parts (REQUIRE_ENCLAVE fails the job if this Mac has none, rather than skipping them)
+        run: node tools/test.mjs batcavekey release gateway-1
+        env:
+          REQUIRE_ENCLAVE: '1'

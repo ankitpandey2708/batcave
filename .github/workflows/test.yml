@@ -57,7 +57,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.os == 'Windows' && '~\AppData\Local\ms-playwright' || '~/Library/Caches/ms-playwright' }}
-          key: chrome-${{ runner.os }}-${{ env.PLAYWRIGHT_VERSION }}
+          key: chrome-${{ runner.os }}-${{ runner.arch }}-${{ env.PLAYWRIGHT_VERSION }}   # an Intel Mac and an Apple-silicon one need different builds
       - name: Chrome for Testing
         shell: bash
         run: npx -y "playwright@$PLAYWRIGHT_VERSION" install chromium
