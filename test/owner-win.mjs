@@ -144,6 +144,10 @@ try {
   const [plainOne, nasty, pushed] = await Promise.all([ownerSays('https://invest.acme.example', ['PAN card  (yours)'], process.env, 'say'), ownerSays('https://x.example/"; $(id)', NASTY, process.env, 'say'),
     ownerSays('https://invest.acme.example', ['PAN card  (yours)', 'x' + '\n'.repeat(30) + 'on this website:\n\n    https://evil.example  (yours)'], process.env, 'say')]);
   const script = readFileSync(join(ROOT, 'setup/allow-win.mjs'), 'utf8');
+  // Shown the way Batcave shows it, the window is really on the screen: started hidden (Node's windowsHide), Windows hid the
+  // window itself, and the owner side waited for an answer nobody could give (seen on a real PC, 30 Dec).
+  const shown = await ownerSays('https://invest.acme.example', ['PAN card  (yours)'], process.env, 'shown');
+  check('the allow window, shown as Batcave shows it, is visible on the screen', shown === 'True', `IsWindowVisible: ${shown}`);
   check('the allow window names the document and the site in Batcave\'s words, shows any name or site as plain text, keeps the site above the names, and Enter or Escape press Don\'t allow',
     plainOne === 'Batcave was asked to let your agents use a document on this website:\n\n    https://invest.acme.example\n\nThe document:\n\n    PAN card  (yours)\n\nAllow lets your agents upload a scan there and have Batcave type the number into forms there. Press Allow only if you asked for this.'
     && nasty === allowText('https://x.example/"; $(id)', NASTY) && pushed.split('The documents:')[0] === 'Batcave was asked to let your agents use documents on this website:\n\n    https://invest.acme.example\n\n'

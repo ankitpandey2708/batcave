@@ -40,6 +40,9 @@ $top = New-Object System.Windows.Forms.FlowLayoutPanel; $top.AutoSize = $true; $
 $t.Controls.Add($top, 0, 0); $t.Controls.Add($b, 0, 1); $f.Controls.Add($t)
 $f.AcceptButton = $no; $f.CancelButton = $no; $f.ActiveControl = $no
 if ($env:BATCAVE_ALLOW_MODE -eq 'say') { [Console]::Out.Write($l.Text); exit 0 }
+if ($env:BATCAVE_ALLOW_MODE -eq 'shown') {   # tests: shown, then whether Windows really shows it, and closed at once
+  Add-Type -Namespace B -Name W -MemberDefinition '[DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);'
+  $f.Add_Shown({ [Console]::Out.Write([B.W]::IsWindowVisible($f.Handle)); $f.Close() }); [void]$f.ShowDialog(); exit 0 }
 $script:late = $false
 $timer = New-Object System.Windows.Forms.Timer; $timer.Interval = 120000
 $timer.Add_Tick({ $script:late = $true; $timer.Stop(); $f.Close() }); $timer.Start()
@@ -54,7 +57,9 @@ export function ownerSays(site, names, env, mode = 'show') {
   return new Promise(done => {
     const ps = join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const p = spawn(ps, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-STA', '-EncodedCommand', Buffer.from(SCRIPT, 'utf16le').toString('base64')],
-      { env: { ...env, BATCAVE_ALLOW_TEXT: allowText(site, names), BATCAVE_ALLOW_MODE: mode }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      { env: { ...env, BATCAVE_ALLOW_TEXT: allowText(site, names), BATCAVE_ALLOW_MODE: mode }, stdio: ['ignore', 'pipe', 'pipe'] });
+    // Not windowsHide: Windows gives that hiding to the first window the program shows, which is this one, and it waited
+    // unseen for two minutes. No console box comes up: PowerShell shares the console of the administrator window it runs from.
     const out = []; p.stdout.on('data', d => out.push(d));
     p.on('error', () => done('failed'));
     p.on('close', code => { const s = Buffer.concat(out).toString('utf8'); done(mode === 'say' ? (code === 0 ? s : 'failed') : code === 0 ? s.trim() || 'failed' : 'failed'); });
