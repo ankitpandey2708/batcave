@@ -55,6 +55,8 @@ export function startSite({ user, pass, ports, record, totpKey, fileBytes = Buff
         // Downloads: a link to a file, and a page that tries to start one on its own.
         if (req.url === '/files') return html(page('Your files', '<a href="/file/statement.pdf">Download statement</a> <a href="/file/statement.pdf" target="_blank">Download in a new tab</a>'));
         if (req.url === '/double') return html(page('Two files', '<p>Here you go.</p><script>setTimeout(() => { location = "/file/statement.pdf"; }, 200); setTimeout(() => { const f = document.createElement("iframe"); f.src = "/file/statement.pdf"; document.body.appendChild(f); }, 1500)</script>'));
+        // A PDF shown in the page (no attachment header), as most sites serve invoices and statements.
+        if (req.url === '/file/inline.pdf') { res.writeHead(200, { 'content-type': 'application/pdf' }); return res.end(fileBytes); }
         if (req.url === '/file/statement.pdf') { res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': 'attachment; filename="../statement 2026.pdf"' }); return res.end(fileBytes); }
         // A file that arrives in two halves, a few seconds apart; and one that says it is very big and trickles in.
         if (req.url === '/file/slow.bin') { res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="slow.bin"', 'content-length': 6000 }); res.write('S'.repeat(3000)); return setTimeout(() => res.end('S'.repeat(3000)), 3000); }

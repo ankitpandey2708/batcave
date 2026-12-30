@@ -50,7 +50,7 @@ export class Browser {
     return this;
   }
 
-  // Chrome's own password manager stays off in this browser, so it never keeps a second copy of a password.
+  // Chrome's own password manager stays off in this browser, so it never keeps a second copy of a password; PDFs download.
   noSavedPasswords() {
     const dir = join(this.profile, 'Default'); mkdirSync(dir, { recursive: true, mode: 0o700 });
     const file = join(dir, 'Preferences');
@@ -58,6 +58,8 @@ export class Browser {
     prefs.credentials_enable_service = false; prefs.credentials_enable_autosignin = false;
     prefs.profile = { ...(prefs.profile || {}), password_manager_enabled: false };
     prefs.autofill = { ...(prefs.autofill || {}), profile_enabled: false, credit_card_enabled: false };
+    // A PDF comes down as a file, not into Chrome's viewer: a site that shows a statement in the page gives no download otherwise.
+    prefs.plugins = { ...(prefs.plugins || {}), always_open_pdf_externally: true };
     writeFileSync(file, JSON.stringify(prefs));
   }
 

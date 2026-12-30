@@ -171,7 +171,7 @@ function main(argv) {
   }
   const { logins, sites, held } = selected(ex.logins, all);
   for (const l of logins) process.stdout.write(JSON.stringify(l) + '\n');
-  process.stderr.write(`${logins.length} saved logins selected from ${sites} sites` + (held ? `; ${held} left out because the same password is saved for a site that stays out (give each site its own password, or add it with batcave add)` : '') + (ex.skipped ? `; ${ex.skipped} rows with no web address or no password skipped` : '') + '\n');
+  process.stderr.write(`${logins.length} saved login${logins.length === 1 ? '' : 's'} selected from ${sites} site${sites === 1 ? '' : 's'}` + (held ? `; ${held} left out because the same password is saved for a site that stays out (give each site its own password, or add it with batcave add)` : '') + (ex.skipped ? `; ${ex.skipped} rows with no web address or no password skipped` : '') + '\n');
   return 0;
 }
 

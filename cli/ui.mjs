@@ -1,6 +1,6 @@
 // Terminal looks, the same as lfg and ccd: teal for done and chosen, sky for commands, amber for something to fix,
 // one question at a time as a ❯ list. Colour only on a terminal, never with NO_COLOR. Keys come from /dev/tty, never
-// stdin (under `curl … | bash` stdin is the installer itself).
+// stdin (under `curl … | bash` stdin is the installer itself); on Windows, from the console.
 import fs from 'node:fs';
 import tty from 'node:tty';
 
@@ -52,17 +52,23 @@ export function line(pieces) {
 // output going to its log).
 export function watching() {
   if (!process.stdout.isTTY) return false;
+  // Windows has no /dev/tty: a person is there when both ends are the console they type in (an agent's shell has pipes).
+  if (process.platform === 'win32') return !!process.stdin.isTTY;
   try { fs.closeSync(fs.openSync('/dev/tty', 'r+')); return true; } catch { return false; }
 }
 
 const IDLE = 60000;   // a question with no key for a minute counts as skipped (an agent driving a terminal)
 
 export class Ask {
-  constructor() { this.fd = fs.openSync('/dev/tty', 'r+'); this.in = new tty.ReadStream(this.fd); this.out = new tty.WriteStream(this.fd); }
+  constructor() {
+    // Windows: the console itself (no /dev/tty there, and no installer piped into stdin as under curl | bash).
+    if (process.platform === 'win32') { this.win = true; this.in = process.stdin; this.out = process.stdout; return; }
+    this.fd = fs.openSync('/dev/tty', 'r+'); this.in = new tty.ReadStream(this.fd); this.out = new tty.WriteStream(this.fd);
+  }
   cols() { return this.out.columns || 80; }   // a terminal with no size set counts as 80
   put(s) { this.out.write(s); }
   say(lines) { this.put(lines.map(l => paint(l, this.cols()) + '\r\n').join('')); }
-  close() { try { this.in.setRawMode(false); } catch {} this.in.destroy(); this.out.destroy(); }
+  close() { try { this.in.setRawMode(false); } catch {} if (this.win) { this.in.pause(); return; } this.in.destroy(); this.out.destroy(); }
 
   // options: [[label, dim note]]. Resolves to the index chosen, or null (Esc, Ctrl-C, or nobody there).
   choose(question, options, at = 0) {

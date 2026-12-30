@@ -178,7 +178,7 @@ function exportIn(everything = false) {
     all.push({ origin: originOf(r.signon_realm), user: r.username_value, blob: Buffer.from(r.password_value).toString('base64'), changed: r.changed });
   const { logins, held } = pick(all, keep, everything);
   for (const l of logins) process.stdout.write(JSON.stringify(l) + '\n');
-  process.stderr.write(`${logins.length} saved logins selected from ${keep.size} sites` + (held ? `; ${held} left out because the same password is saved for a site that stays out (give each site its own password, or add it with batcave add)` : '') + '\n');
+  process.stderr.write(`${logins.length} saved login${logins.length === 1 ? '' : 's'} selected from ${keep.size} site${keep.size === 1 ? '' : 's'}` + (held ? `; ${held} left out because the same password is saved for a site that stays out (give each site its own password, or add it with batcave add)` : '') + '\n');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

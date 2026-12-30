@@ -16,6 +16,8 @@ const OWNER = ['add', 'how', '2fa', 'codes', 'import', 'list', 'remove', 'unlock
 const WIN = process.platform === 'win32', win = WIN ? await import('./owner-win.mjs') : null;
 const VERSION = (() => { try { return readFileSync(join(APP, 'VERSION'), 'utf8').trim(); } catch { return 'dev'; } })();
 
+// What asks the owner, and what the machine is called, in each system's words.
+const ASK_WORD = WIN ? 'approval' : 'Touch ID', BOX = WIN ? 'this PC' : 'this Mac';
 const HELP = `Batcave ${VERSION}: your agents sign in to websites and download files there with your saved
 passwords and authenticator codes, without ever seeing them. Your important documents live in Batcave too, sealed,
 and go into a site's upload box, or their number into its form, only where you allowed it.
@@ -39,12 +41,11 @@ For agents (the skill explains each step):
   batcave attach tab=N ref=R doc="Passport" [page=1]   put a document into an upload box, on a site the owner allowed
   batcave fill tab=N ref=R doc="PAN card"         the batcave types that document's number into a text box, on such a site
   batcave fill in=chrome url=<the page> doc="PAN card"   the same in the owner's Chrome, into the box that has the cursor
-  batcave docs add "Passport" scan.pdf [--for <company>] [--until YYYY-MM-DD]   file a new document (no Touch ID)
+  batcave docs add "Passport" scan.pdf [--for <company>] [--until YYYY-MM-DD]   file a new document (no ${ASK_WORD})
   printf '%s' '<number>' | batcave docs number "Passport" --stdin   save the number the owner gave you, where none is saved
-  batcave docs allow https://site.example "Passport" --owner-asked   when the owner's request calls for it: their Mac asks
-                                                for their fingerprint (tell them first what it is for)
+  batcave docs allow https://site.example "Passport" --owner-asked   when the owner's request calls for it: ${WIN ? 'Windows asks them\n                                                for an administrator\'s approval' : 'their Mac asks\n                                                for their fingerprint'} (tell them first what it is for)
 
-For you, in your own Terminal (each asks for your Mac password or Touch ID):
+For you, in your own ${WIN ? 'terminal (each asks Windows for an administrator\'s approval)' : 'Terminal (each asks for your Mac password or Touch ID)'}:
   batcave add https://site.example you@example.com [label]   save one login (typed, never shown)
   batcave add https://new.site.example --same-as https://old.site.example   use the logins saved for one address of a
                                site on another address of it too (nothing to type)
@@ -65,8 +66,8 @@ For you, in your own Terminal (each asks for your Mac password or Touch ID):
   batcave list                   every saved login: site and username, never the password
   batcave remove https://site.example you@example.com
   batcave docs add "PAN card" scan.pdf [more files] [--for <company>] [--until YYYY-MM-DD] --number | --replace
-                               save its number too, or replace one already there (a new one needs no Touch ID)
-  batcave docs open "PAN card" [--for <company>]   open it in Preview; the copies delete themselves in 30 minutes
+                               save its number too, or replace one already there (a new one needs no ${ASK_WORD})
+  batcave docs open "PAN card" [--for <company>]   open it in ${WIN ? 'its viewer' : 'Preview'}; the copies delete themselves in 30 minutes
   batcave docs number "PAN card" [--for <company>]   save or change its number (typed twice, never shown)
   batcave docs number            the same for every document that has no number yet, one after the other
   batcave docs allow https://site.example "PAN card" ["Passport" ...]   let agents upload those there, and have
@@ -363,7 +364,7 @@ async function docsCommand([action, ...args]) {
     const q = s => /^[\w .,()+-]+$/.test(s) ? `"${s}"` : `'${s.replace(/'/g, `'\\''`)}'`;   // a line someone may paste: odd names are quoted whole
     const byHand = `The owner can run it in their own Terminal: batcave docs allow ${/^[\w.:\/-]+$/.test(site) ? site : q(site)} ${names.map(q).join(' ')}${flags.for === undefined ? '' : ' --for ' + q(flags.for)}`;
     const blind = flags.asked && !inTerminal();
-    if (blind && !canAskBlind()) { console.error(`batcave: this Mac asks for the owner's password for this, which only works in a terminal. Nothing was asked and nothing changed. ${byHand}`); return 1; }
+    if (blind && !canAskBlind()) { console.error(`batcave: ${BOX} asks for the owner's password for this, which only works in a terminal. Nothing was asked and nothing changed. ${byHand}`); return 1; }
     const code = await asOwner(['docs', 'allow', ...(flags.asked ? ['--owner-asked'] : []), site, whose, ...names], { asked: flags.asked });
     // After the fingerprint, Batcave itself shows the owner the document and the site, and waits for their Allow (batcave-root.sh).
     // 3: the owner pressed Don't allow. 2: the batcave itself refused, and said why (a name it does not have). Anything
@@ -426,8 +427,20 @@ const req = { cmd, caller: process.env.BATCAVE_CALLER || `pid ${process.ppid}` }
 for (const a of rest) { const i = a.indexOf('='); if (i > 0) req[a.slice(0, i)] = a.slice(i + 1); }
 if (noting) [req.site, req.way, req.account] = rest;
 const c = net.createConnection(door(SOCK), () => c.write(JSON.stringify(req) + '\n'));
-let out = ''; c.on('data', d => out += d); c.on('end', async () => { process.stdout.write(cmd === 'missing' ? await missingText(out) : cmd === 'docs' && (process.stdout.isTTY || (WIN && inTerminal())) ? docsText(out) : out); });
+let out = ''; c.on('data', d => out += d); c.on('end', async () => { process.stdout.write(cmd === 'missing' ? await missingText(out) : cmd === 'docs' && (process.stdout.isTTY || (WIN && inTerminal())) ? docsText(out) : cmd === 'downloads' && (process.stdout.isTTY || (WIN && inTerminal())) ? downloadsText(out) : out); });
 c.on('error', e => { console.error('batcave gateway not running: ' + e.message + (APP ? '. Try: batcave repair' : '')); process.exit(2); });
+
+// batcave downloads, for a person at a terminal (agents get the JSON): each download, where its file is, how to delete one.
+function downloadsText(out) {
+  let r; try { r = JSON.parse(out); } catch { return out; }
+  if (r.error) return 'batcave: ' + clean(r.error) + '\n';
+  if (r.cleared !== undefined) return `Deleted download ${clean(String(r.cleared))} and its file.\n`;
+  if (!r.downloads?.length) return `No downloads. Files your agents download arrive in ${clean(r.folder || 'Batcave\'s downloads folder')}.\n`;
+  const size = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? (n / 1024).toFixed(1) + ' KB' : n + ' bytes';
+  const host = u => { try { return new URL(u).hostname; } catch { return clean(String(u || '')); } };
+  return r.downloads.map(d => `${d.download}  ${clean(d.name)}  ${clean(d.state)}, ${size(d.received || 0)}  from ${host(d.from)}${d.file ? '\n   ' + clean(d.file) : ''}`).join('\n')
+    + '\n\nDelete one with: batcave downloads clear=<number>\n';
+}
 
 // batcave docs, for a person at a terminal (agents get the JSON).
 function docsText(out) {
@@ -436,7 +449,7 @@ function docsText(out) {
   if (!r.documents.length) return 'No documents yet. Add one with: batcave docs add "PAN card" scan.pdf\n';
   const lines = r.documents.sort((a, b) => (a.whose === 'owner' ? '' : a.whose).localeCompare(b.whose === 'owner' ? '' : b.whose) || a.name.localeCompare(b.name))
     .map(d => `${clean(d.name)}${d.whose === 'owner' ? '' : '  [' + clean(d.whose) + ']'}  ${d.files} file${d.files === 1 ? '' : 's'}${d.number_saved ? d.number_saved_by ? ', number saved by an agent (check it: batcave docs open)' : ', number saved' : ''}${d.valid_until ? ', valid until ' + clean(d.valid_until) : ''}${d.use_on ? '\n    agents may upload it, or have its number typed, on: ' + d.use_on.map(clean).join(', ') : ''}`);
-  return lines.join('\n') + `\n\nOpen one with: batcave docs open "<name>" (asks for your Touch ID or password).\n`;
+  return lines.join('\n') + `\n\nOpen one with: batcave docs open "<name>" (asks ${WIN ? 'Windows for an administrator\'s approval' : 'for your Touch ID or password'}).\n`;
 }
 
 // batcave missing, as a list (agents get the same words). One group is worked out here, as you: Chrome's own list of sites

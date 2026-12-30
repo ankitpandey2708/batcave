@@ -538,6 +538,14 @@ try {
     check('downloads: a page alone gets none; an agent downloads by click or address, safe name, byte for byte; clear deletes', (sneaky.downloads || []).length === 0
       && ['downloading', 'done'].includes(started.state) && same && done.name === '_statement 2026.pdf' && second?.name === '_statement 2026 (2).pdf' && cleared.cleared === done.download && !existsSync(done.file)
       && after.downloads.length === 1, `page alone: ${(sneaky.downloads || []).length}; ${started.state} -> ${done?.state} ${done?.name}; second ${second?.name}; same bytes: ${same}`);
+    // A PDF a site shows in the page, not as an attachment: an agent asking for it gets the file, not Chrome's PDF viewer
+    // (seen on a real PC: no download started).
+    const pt = (await call('open', { url: `http://127.0.0.1:${ports.plain}/files` })).tab;
+    const inline = await call('download', { tab: pt, url: `http://127.0.0.1:${ports.plain}/file/inline.pdf` }); let got;
+    for (let i = 0; i < 40 && !got; i++) { got = ((await call('downloads')).downloads || []).find(d => d.download === inline.download && d.state === 'done'); if (!got) await sleep(250); }
+    await call('close', { tab: pt });
+    check('downloads: a PDF a site shows in the page comes down as a file, byte for byte', !!got && readFileSync(got.file).equals(FILE_BYTES), `${inline.result || inline.state} ${inline.why || ''}`);
+    if (got) await call('downloads', { clear: got.download });
     await call('downloads', { clear: second?.download });
 
     // One ask, one download: a page that tries a second one on its own gets nothing more; a link that opens a new tab works.

@@ -130,7 +130,7 @@ export async function welcome({ app, sock }) {
       [['  without ever seeing them.', '']],
       [['  Batcave types them itself, and only on the exact site they belong to.', DIM]], [], rule, []]);
     const rows = [
-      s ? [['  ✓ ', teal], ['Runs in its own hidden Mac account and browser', ''], ['  · agents can\'t read either', DIM]]
+      s ? [['  ✓ ', teal], [process.platform === 'win32' ? 'Runs as its own Windows service, with its own browser' : 'Runs in its own hidden Mac account and browser', ''], ['  · agents can\'t read either', DIM]]
         : [['  ! ', amber], ['The batcave did not answer', ''], ['  · batcave repair', DIM]],
       [['  ✓ ', teal], ['Updates itself once a day', ''], ['  · from GitHub, checked against its checksum', DIM]],
     ];
@@ -138,7 +138,9 @@ export async function welcome({ app, sock }) {
     if (other) rows.push([['  ! ', amber], [`"batcave" here runs ${other}`, ''], [`  · use ${app}/bin/batcave`, DIM]]);
     q.say(rows.concat([[]]));
     let chrome = null; try { chrome = summary(); } catch {}
-    if (s && s.logins === 0 && chrome?.everyday?.sites) await importFlow({ app, run: args => runOwner(app, args), ask: q });
+    // Windows: Chrome's passwords come from a file the owner exports (cli/import-csv.mjs), never from Chrome's own store.
+    if (process.platform === 'win32') { if (s && s.logins === 0) q.say([[['  Bring in your Chrome passwords: ', ''], ['batcave import', sky + ';1'], ['  (it shows how to export them from Chrome)', DIM]], []]); }
+    else if (s && s.logins === 0 && chrome?.everyday?.sites) await importFlow({ app, run: args => runOwner(app, args), ask: q });
   } finally { q.close(); }
   line([]); line([['  ✦ ', teal], ['Batcave', teal + ';1'], [`  v${version} is ready`, DIM]]); line([]);
   howTo();
