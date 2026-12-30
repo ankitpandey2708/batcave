@@ -7,7 +7,7 @@
 //   TEST_DIR=<empty scratch folder> node test/items.mjs
 import { spawn, execFileSync } from 'node:child_process';
 import { randomInt } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -546,7 +546,7 @@ try {
   const cardScan = admin(['docs', 'add', 'Travel card', 'me', '-', 'Card', 'replace'], SCAN(1)), cardAfter = opened('Travel card');
   const newScans = admin(['docs', 'add', 'Passport', 'me', '2043-03-03', 'Document', 'replace'], SCAN(2)), after10b = await listed('Passport'), oldWay = admin(['docs', 'add', 'Passport', 'me', '2044-04-04'], SCAN(1)), after10c = await listed('Passport');
   check('with --replace, and with the older batcave docs add, a document gets its new scans and keeps its number and its sites; a card given a scan keeps its fields', /^Replaced Travel card \(Card\)/.test(cardScan) && cardAfter['name on card'] === HOLDER && cardAfter['security code'] === 'Z41' && (await listed('Travel card')).files === 1 && /^Replaced/.test(newScans) && after10b.files === 2 && after10b.valid_until === '2043-03-03' && /^Replaced/.test(oldWay) && after10c.files === 1 && after10c.valid_until === '2044-04-04' && opened('Passport').number === P_NUM && JSON.stringify(after10c.use_on) === JSON.stringify([A.origin]), `${newScans.split('\n')[0].slice(0, 60)} | ${oldWay.split('\n')[0].slice(0, 60)}`);
-  const removed = admin(['docs', 'remove', 'Travel card', 'me']), recs = () => execFileSync('/bin/ls', [join(DIR, 'store')]).toString().split('\n').filter(f => f.startsWith('rec-')).length, before = recs();
+  const removed = admin(['docs', 'remove', 'Travel card', 'me']), recs = () => readdirSync(join(DIR, 'store')).filter(f => f.startsWith('rec-')).length, before = recs();
   newItem('Throwaway', 'Card'); set('Throwaway', 'expiry', EXPIRY); set('Throwaway', 'name on card', HOLDER); const mid = recs(); admin(['docs', 'remove', 'Throwaway', 'me']);
   check('removing an item leaves none of its fields sealed on disk', /^Removed Travel card/.test(removed) && mid === before + 2 && recs() === before && !(await listed('Throwaway')), `records ${before} -> ${mid} -> ${recs()}`);
 
