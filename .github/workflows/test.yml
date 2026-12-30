@@ -76,8 +76,9 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
 
-  # A release, as Bruce makes one: raise VERSION (and say what's new in NOTES), push to main, and once this run's
-  # Windows tests pass it is built and published. A version already out is nothing to do. The Mac's two Swift helpers
+  # A release, as Bruce makes one: raise VERSION, push to main, and once this run's
+  # Windows tests pass it is built and published, with the message of the commit that raised VERSION as its
+  # "What's new". A version already out is nothing to do. The Mac's two Swift helpers
   # are compiled for Apple silicon on an Intel Mac (tools/release.sh): GitHub's Apple-silicon Macs are scarce, and the
   # build runs nothing. The Mac's suites (apple-silicon.yml) run and show their result; they don't hold a release back.
   # Is VERSION out already? Asked on a small Linux machine, so a push that releases nothing never waits for a Mac.
@@ -114,4 +115,6 @@ jobs:
         env: { GH_TOKEN: '${{ github.token }}', VERSION: '${{ needs.new-version.outputs.version }}' }
         run: |
           git checkout -q -B main   # this run's commit, as main: tools/release.sh publishes only when GitHub's main is this commit
-          tools/release.sh "$VERSION" --notes "$(cat NOTES)"
+          # What's new (batcave update shows it): the message of the commit that raised VERSION, without its trailers
+          notes=$(git log -1 --format=%B -- VERSION | grep -viE '^(co-authored-by|signed-off-by):')   # $(...) drops the blank lines at the end
+          tools/release.sh "$VERSION" --notes "$notes"
