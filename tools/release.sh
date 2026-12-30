@@ -3,7 +3,9 @@
 # (Batcave trusts the GitHub account that publishes it: SECURITY.md).
 #   tools/release.sh 0.1.0 --notes "what changed"     the real thing: uploaded to GitHub Releases from a clean, pushed main. The
 #                                                     notes also go into the manifest, and `batcave update`
-#                                                     shows them as "What's new": plain words, for the people who use it
+#                                                     shows them as "What's new": plain words, for the people who use it.
+#                                                     Normally GitHub runs this by itself: raise VERSION, say what's new in
+#                                                     NOTES, push to main (test.yml's release job, after its Windows tests)
 #   tools/release.sh 0.0.1 --test --out <dir>         a test release, written to <dir>
 #                                                     laid out like GitHub (<dir>/latest/download, <dir>/download/v…)
 set -euo pipefail
