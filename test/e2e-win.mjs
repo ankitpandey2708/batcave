@@ -25,12 +25,14 @@ const PIN = Object.fromEntries(readFileSync(join(ROOT, 'tools/node.pin'), 'utf8'
 
 const SITE = 'https://login.e2e.example', TUSER = 'e2e@example.com', TPASS = 'e2e-not-a-real-password';   // a saved login: never typed anywhere here
 const L = W.layout({ instance: 't' }), APP = L.app, CMD = join(APP, 'bin', 'batcave.cmd');
-const TR = join(process.env.ProgramData, 'Batcave-trel');   // the test releases: a folder only administrators can change
+const TR = join(process.env.ProgramData, 'Batcave-trel');   // the test releases (a real install downloads them from GitHub instead)
 
 let passes = 0, fails = 0; const outs = [];
 const check = (name, ok, detail = '') => { if (ok) passes++; else fails++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail && !ok ? '  ' + String(detail).slice(0, 400) : ''}`); };
 const run = (exe, args, input) => { const r = spawnSync(exe, args, { encoding: 'utf8', input, windowsHide: true, timeout: 900000 }); const o = (r.stdout || '') + (r.stderr || ''); outs.push(o); return { code: r.status, out: o }; };
-const vt = (...a) => { const r = run(S32('cmd.exe'), ['/d', '/c', CMD, ...a]); try { return JSON.parse(r.out.trim().split('\n').pop()); } catch { return { raw: r.out }; } };
+const vt = (...a) => {   // batcave.cmd, as an agent runs it: its path has a space, so cmd gets the whole line quoted once more
+  const r = spawnSync(S32('cmd.exe'), ['/d', '/s', '/c', `""${CMD}" ${a.map(x => `"${x}"`).join(' ')}"`], { encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: true, timeout: 120000 });
+  r.out = (r.stdout || '') + (r.stderr || ''); outs.push(r.out); try { return JSON.parse(r.out.trim().split('\n').pop()); } catch { return { raw: r.out }; } };
 const owner = (input, ...a) => run(join(APP, 'node.exe'), [join(APP, 'setup', 'batcave-root.mjs'), ...a], input);
 const background = () => run(join(APP, 'node.exe'), [join(APP, 'setup', 'apply-win.mjs'), 'update', '--background', '--instance', 't']);
 const ver = () => { try { return readFileSync(join(APP, 'VERSION'), 'utf8').trim(); } catch { return 'none'; } };
@@ -52,8 +54,6 @@ makeRelease(REL, '0.0.3', { ...opt, broken: true });
 cpSync(REL, TR, { recursive: true });
 const tampered = join(TR, 'tampered'); mkdirSync(tampered);
 writeFileSync(join(tampered, 'manifest.json'), readFileSync(join(TR, 'download', 'v0.0.6', 'manifest.json'), 'utf8').replace(/"sha256":"[0-9a-f]{64}"/, `"sha256":"${'0'.repeat(64)}"`));
-run(S32('icacls.exe'), [TR, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '/T', '/Q']);
-run(S32('icacls.exe'), [TR, '/setowner', '*S-1-5-32-544', '/T', '/C', '/Q']);
 const rel = v => join(TR, 'download', 'v' + v);
 serve(rel('0.0.1'));
 
