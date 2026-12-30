@@ -281,7 +281,8 @@ async function docs([action, ...a]) {
     case 'new': {   // docs new <name> <whose|me> <until|-> <category> <new|replace>: batcave items add --category, at the owner's terminal; files over the relay
       if (a.length !== 5) await fail('usage: batcave items add "Main card" --category Card [files] [--for <company>] [--until YYYY-MM-DD] [--replace]');
       const [name, whose, until, kind] = a, mode = a[4] === 'replace' ? 'replace' : 'new';   // a name that is there is replaced only with --replace; the batcave refuses it otherwise
-      send({ want: 'files' }); const m = await answer();
+      // Its scans come from `batcave` over the relay; run with none (its own console, or a test), there are none to come.
+      let m = { files: [] }; if (relay) { send({ want: 'files' }); m = await answer(); }
       if (!m || !Array.isArray(m.files)) await fail('no files came through, so nothing was saved');
       const r = await admin(['docs', 'add', name, whose, until, kind, mode], '\n' + JSON.stringify({ files: m.files }) + '\n');
       if (r.code) await end(r.code);
