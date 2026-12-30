@@ -168,7 +168,8 @@ jobs:
 
   new-version:
     needs: [test, e2e]   # a release waits for the end-to-end test too
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # A push to main, or a full run by hand on main (only: empty), e.g. to publish once a test that failed is fixed.
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.only == ''))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
