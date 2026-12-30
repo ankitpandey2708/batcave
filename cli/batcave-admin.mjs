@@ -184,10 +184,10 @@ c.on('connect', async () => {
     let number = ''; for await (const chunk of process.stdin) number += chunk;
     req.write(JSON.stringify({ number: number.trim() }) + '\n');
   }
-  if (cmd === 'docs' && action === 'import') { for await (const chunk of process.stdin) c.write(chunk); c.write('\n'); }
+  if (cmd === 'docs' && action === 'import') { for await (const chunk of process.stdin) req.write(chunk); req.write('\n'); }
   if (cmd === 'docs' && action === 'set') {
     let value = ''; for await (const chunk of process.stdin) value += chunk;
-    c.write(JSON.stringify({ value: value.trim() }) + '\n');
+    req.write(JSON.stringify({ value: value.trim() }) + '\n');
   }
   if (cmd === 'codes' && action === 'from') {
     let code = ''; for await (const chunk of process.stdin) code += chunk;

@@ -113,6 +113,7 @@ let running = 0; const queue = [];
 const slot = () => { if (running < AT_ONCE) { running++; return Promise.resolve(); } return new Promise(r => queue.push(r)); };
 const free = () => { const next = queue.shift(); if (next) next(); else running--; };   // a waiting suite takes the place over
 
+const LIMIT_MIN = Number(process.env.SUITE_MINUTES) || 8;
 async function run(s) {
   await slot();
   const own = join(T, s.name), home = join(own, 'home'), started = Date.now();
@@ -124,9 +125,15 @@ async function run(s) {
   if (WIN) Object.assign(env, { TEMP: temp, TMP: temp });
   const log = join(own, 'log');
   const code = await new Promise(done => {
-    const p = spawn(process.execPath, [join(ROOT, 'test', s.file), ...(s.args || [])], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const p = spawn(process.execPath, [join(ROOT, 'test', s.file), ...(s.args || [])], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: !WIN });
     let out = ''; p.stdout.on('data', d => out += d); p.stderr.on('data', d => out += d);
-    p.on('close', c => { writeFileSync(log, out); done(c); });
+    // A suite that hangs fails by its own name in SUITE_MINUTES (8), with what it printed, and takes its gateway and
+    // browser with it: it never holds up the rest of the run, or a CI job, until the job's own limit.
+    const late = setTimeout(() => {
+      out += `\nFAIL  ${s.name} did not finish in ${LIMIT_MIN} minutes: stopped\n`;
+      if (WIN) spawnSync('taskkill', ['/PID', String(p.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }); else try { process.kill(-p.pid, 'SIGKILL'); } catch { p.kill('SIGKILL'); }
+    }, LIMIT_MIN * 60000);
+    p.on('close', c => { clearTimeout(late); writeFileSync(log, out); done(c); });
   });
   free();
   const text = readFileSync(log, 'utf8'), secs = Math.round((Date.now() - started) / 1000);
