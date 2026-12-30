@@ -311,7 +311,9 @@ async function signIn(tab, store, { account, allowHttpLocal = false, check } = {
     all = await findFields(tab); fields = all.filter(f => f.frameId === mainFrame);
     pw = pw || await visiblePw(tab, fields, mainFrame, undefined, true);
   }
-  const anchor = pw || fields.find(isUserBox);
+  // With no password box, only a box that asks who you are counts (never a search box: on a site's front page the
+  // account name went into its city search, seen on a real site, 30 Dec).
+  const anchor = pw || fields.find(isNameBox);
   const secure = okScheme(pageOrigin, allowHttpLocal), nothing = { account, pw, anchor, fields, all, mainFrame };
   const said = secure ? store.how(pageOrigin) : null;
   const way = said && !said.by && ownersWay(said, pageOrigin, tab.outside ? null : await offersOf(tab, pw, fields)); if (way) return way;

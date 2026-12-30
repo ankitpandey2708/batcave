@@ -48,6 +48,8 @@ export function startSite({ user, pass, ports, record, totpKey, fileBytes = Buff
         if (req.url === '/sandboxed') { res.writeHead(200, { 'content-type': 'text/html', 'content-security-policy': 'sandbox allow-forms allow-scripts' }); return res.end(page('Sign in', form('/', EMAIL + PASS))); }
         // A picture as the button, which sends to another site, on a form whose own address is right.
         if (req.url === '/picture') return html(page('Sign in', `<form method="post" action="/">${EMAIL}${PASS}<input type="image" alt="Sign in" width="80" height="20" formaction="http://127.0.0.1:${ports.two}/steal-picture"></form>`));
+        // A site's front page with no sign-in form, only a search box (seen on a real site, 30 Dec: the account name went into it).
+        if (req.url === '/front') return html(page('Welcome', '<form action="/find" method="get"><input type="text" name="where" placeholder="Search a city"><button>Find</button></form><p>Listings by city.</p>'));
         // A box named "action", as WordPress has.
         if (req.url === '/named') return html(page('Sign in', form('/', '<input type="hidden" name="action" value="login">' + EMAIL + PASS)));
         if (req.url === '/start') { res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': 'elsewhere=1; path=/; Max-Age=86400' }); return res.end(page('Another site', '<p>Hello.</p>')); }
