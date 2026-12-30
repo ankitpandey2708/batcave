@@ -12,11 +12,11 @@ import { copyFileSync, cpSync, existsSync, linkSync, mkdirSync, readdirSync, rea
 import net from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { crc32, gzipSync } from 'node:zlib';
 import { findChrome } from '../gateway/browser.mjs';
 import { door } from '../gateway/door.mjs';
 import { agentsSddl, adminSddl, lockPipes, pipeOwner } from '../gateway/pipes-win.mjs';
 import * as W from '../setup/apply-win.mjs';
+import { makeRelease, tar, zip } from './win-release.mjs';
 
 const S32 = n => join(process.env.SystemRoot || 'C:\\Windows', 'System32', n);   // Windows' own, never a same-named tool on the PATH
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -192,34 +192,6 @@ const alive = pid => { try { process.kill(pid, 0); return true; } catch { return
 }
 
 // ------------------------------------------------------------------------------------------------ releases
-// A .tar.gz and a .zip, written here; a release laid out like GitHub's.
-function tar(entries) {
-  const blocks = [];
-  for (const [name, data, type = '0'] of entries) {
-    const h = Buffer.alloc(512), d = data ? Buffer.from(data) : Buffer.alloc(0);
-    h.write(name, 0); h.write('0000644\0', 100); h.write('0000000\0', 108); h.write('0000000\0', 116);
-    h.write(d.length.toString(8).padStart(11, '0') + '\0', 124); h.write('00000000000\0', 136); h.write(type, 156);
-    if (type === '2') h.write(String(data), 157);
-    h.write('ustar\0', 257); h.write('00', 263); h.fill(' ', 148, 156);
-    let sum = 0; for (const x of h) sum += x; h.write(sum.toString(8).padStart(6, '0') + '\0 ', 148);
-    blocks.push(h); if (type !== '2') { blocks.push(d); blocks.push(Buffer.alloc((512 - d.length % 512) % 512)); }
-  }
-  blocks.push(Buffer.alloc(1024));
-  return gzipSync(Buffer.concat(blocks));
-}
-function zip(files) {   // [name, data, unixMode?]: stored, not compressed
-  const local = [], central = []; let off = 0;
-  for (const [name, data, mode] of files) {
-    const d = Buffer.from(data), n = Buffer.from(name), l = Buffer.alloc(30), c = Buffer.alloc(46), crc = crc32(d);
-    l.writeUInt32LE(0x04034b50, 0); l.writeUInt16LE(20, 4); l.writeUInt32LE(crc, 14); l.writeUInt32LE(d.length, 18); l.writeUInt32LE(d.length, 22); l.writeUInt16LE(n.length, 26);
-    c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(0x0314, 4); c.writeUInt16LE(20, 6); c.writeUInt32LE(crc, 16); c.writeUInt32LE(d.length, 20); c.writeUInt32LE(d.length, 24);
-    c.writeUInt16LE(n.length, 28); c.writeUInt32LE(((mode || 0o100644) << 16) >>> 0, 38); c.writeUInt32LE(off, 42);
-    local.push(l, n, d); central.push(c, n); off += 30 + n.length + d.length;
-  }
-  const cd = Buffer.concat(central), e = Buffer.alloc(22);
-  e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(files.length, 8); e.writeUInt16LE(files.length, 10); e.writeUInt32LE(cd.length, 12); e.writeUInt32LE(off, 16);
-  return Buffer.concat([...local, cd, e]);
-}
 {
   check('the tar reader refuses a link', (await refusedAs(() => W.untar(tar([['gateway/x', 'C:\\Windows', '2']])), 'links')) === true);
   check('the tar reader refuses a path that climbs out', (await refusedAs(() => W.untar(tar([['../evil.mjs', 'x']])), 'bad')) === true);
@@ -233,22 +205,7 @@ const CHROME_V = PIN.CHROME_WIN_VERSION, fakeChrome = process.env.CHROME_ZIP ? r
 writeFileSync(join(CACHE, 'chrome-win64.zip'), fakeChrome);
 if (existsSync(NODE_ZIP)) copyFileSync(NODE_ZIP, join(CACHE, NODE_ZIP.split(/[\\/]/).pop()));
 const sha = b => createHash('sha256').update(b).digest('hex');
-function release(out, v, { broken = false, nodeSha = PIN.NODE_WIN_X64_SHA256 } = {}) {
-  const files = [];
-  const add = (dir, under) => { for (const f of readdirSync(join(ROOT, dir), { withFileTypes: true })) { if (f.isDirectory()) add(join(dir, f.name), under); else if (/\.(mjs|cs|md|json|js|html|css|png|svg)$/.test(f.name)) files.push([join(dir, f.name).replaceAll('\\', '/'), readFileSync(join(ROOT, dir, f.name))]); } };
-  for (const d of ['gateway', 'cli', 'skill', 'addon', 'setup']) add(d);
-  files.push(['VERSION', v + '\n']);
-  const T = tar(broken ? files.filter(([n]) => n !== 'gateway/service-win.mjs') : files);
-  const nurl = `https://nodejs.org/dist/${PIN.NODE_VERSION}/node-${PIN.NODE_VERSION}-win`;
-  const m = { name: 'batcave', version: v, tarball: `batcave-${v}.tar.gz`, sha256: sha(T),
-    node_win: { x64: { version: PIN.NODE_VERSION, url: nurl + '-x64.zip', sha256: nodeSha }, arm64: { version: PIN.NODE_VERSION, url: nurl + '-arm64.zip', sha256: PIN.NODE_WIN_ARM64_SHA256 } },
-    chrome_win: { version: CHROME_V, url: `https://storage.googleapis.com/chrome-for-testing-public/${CHROME_V}/win64/chrome-win64.zip`, sha256: sha(fakeChrome) } };
-  for (const d of [join(out, 'latest', 'download'), join(out, 'download', 'v' + v)]) mkdirSync(d, { recursive: true });
-  const rel = join(out, 'download', 'v' + v);
-  writeFileSync(join(rel, `batcave-${v}.tar.gz`), T); writeFileSync(join(rel, 'manifest.json'), JSON.stringify(m));
-  copyFileSync(join(rel, 'manifest.json'), join(out, 'latest', 'download', 'manifest.json'));
-  return rel;
-}
+const release = (out, v, o = {}) => makeRelease(out, v, { root: ROOT, pin: PIN, chrome: fakeChrome, ...o });
 
 // A stand-in for what needs an administrator: the service (whose "gateway" answers with what APP\VERSION says, unless
 // told otherwise), the task, the PATH; folders get their access lists for real, with this test in the administrators' place.

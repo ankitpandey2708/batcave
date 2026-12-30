@@ -1,0 +1,44 @@
+# End to end on Windows (test/e2e-win.mjs): the installer and the installed product on a test copy (Batcave-t), as an
+# administrator, which GitHub's Windows machines are. Runs when the installer, its test or this file change, and by hand.
+# The Mac's is test/e2e.sh, run by hand (it needs a Mac with Apple silicon and its owner's password).
+name: e2e
+on:
+  push:
+    branches: [main]
+    paths: ['setup/**', 'install.ps1', 'test/e2e-win.mjs', 'test/win-release.mjs', '.github/workflows/e2e.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: e2e
+  cancel-in-progress: true
+jobs:
+  e2e:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Node, the version in tools/node.pin
+        id: pin
+        shell: bash
+        run: echo "node=$(sed -n 's/^NODE_VERSION=v//p' tools/node.pin)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ steps.pin.outputs.node }}
+      - name: No virus scan of every file Chrome and the test write (GitHub's throwaway Windows machine only)
+        shell: pwsh
+        run: Set-MpPreference -DisableRealtimeMonitoring $true
+      - name: The pinned Node zip and Chrome for Testing zip, checked against tools/node.pin
+        shell: bash
+        run: |
+          pin() { sed -n "s/^$1=//p" tools/node.pin; }
+          c="$RUNNER_TEMP/cache"; mkdir -p "$c"
+          v=$(pin NODE_VERSION); curl -fsSL -o "$c/node-$v-win-x64.zip" "https://nodejs.org/dist/$v/node-$v-win-x64.zip"
+          cv=$(pin CHROME_WIN_VERSION); curl -fsSL -o "$c/chrome-win64.zip" "https://storage.googleapis.com/chrome-for-testing-public/$cv/win64/chrome-win64.zip"
+          printf '%s  %s\n' "$(pin NODE_WIN_X64_SHA256)" "$c/node-$v-win-x64.zip" "$(pin CHROME_WIN_SHA256)" "$c/chrome-win64.zip" | sha256sum -c -
+          echo "CACHE_DIR=$c" >> "$GITHUB_ENV"
+      - name: End to end
+        shell: bash
+        run: node test/e2e-win.mjs
+        env:
+          TEST_DIR: ${{ runner.temp }}/e2e

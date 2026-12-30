@@ -4,9 +4,9 @@
 name: test
 on:
   push:
-    paths-ignore: ['**.md']   # the checklist, README and the like change no code
+    paths-ignore: ['**.md', 'test/e2e-win.mjs', '.github/workflows/e2e.yml']   # the checklist, README and the like change no code; the end-to-end test runs in e2e.yml
   pull_request:
-    paths-ignore: ['**.md']
+    paths-ignore: ['**.md', 'test/e2e-win.mjs', '.github/workflows/e2e.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -102,7 +102,7 @@ jobs:
     needs: new-version
     if: needs.new-version.outputs.version != ''
     runs-on: macos-26-intel
-    timeout-minutes: 30
+    timeout-minutes: 10   # a release takes about a minute; a machine that stops answering (0.1.7, 30 Dec) is dropped sooner
     permissions:
       contents: write
     concurrency:
