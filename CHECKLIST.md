@@ -69,6 +69,9 @@ its own piece only where Vault needs something only macOS has. Vault's later cha
     - The gateway says what each system asks (`ASKS_FIRST`, `NEXT_ASK` in gateway/server.mjs: "Windows is about to ask for your approval"); the CLI's help and refusals, the hook and the guide say Windows' prompt on Windows.
     - `batcave import cards | addresses` is the Mac's only: Chrome on Windows keeps them under app-bound encryption and exports none, so Windows says to use `batcave items add` (test/import-details.mjs: Mac only).
     - The new data files (gateway/categories.json, payment-frames.json) are in the release and in apply-win.mjs's REQUIRED list; the add-on is 1.1.0.
-    - Tests on this PC (30 Dec): attach 17/17, owner 23/23, numbers 65/66, every other Windows suite as before; items and the full run left to GitHub
+    - Tests: every Windows suite passes on GitHub (30 Dec, run on `dae88f7`): items 88/88, numbers 86/86, chrome-7 52/52, attach 17/17, owner 23/23. The checks that need a Mac (AppleScript windows, a terminal of the command's own, "not at the screen") run there only.
+    - Windows bugs the port's tests found and fixed: saving an item's field and bringing in documents wrote past the owner channel's framing and hung; `items add` at the owner's console waited for scans no relay would send; Vault's new code called a name check Batcave had dropped (`oldName`).
+    - Each test suite now stops after 8 minutes (`SUITE_MINUTES`) and fails by name, instead of holding a CI job to its 40-minute limit.
+    - Released as 0.2.0, 30 Dec.
 40. [ ] On a real PC, installed: `batcave items add` at the owner's terminal, an agent's proposal through `batcave items confirm` (notice, prompt, the proposal window, Save), an item allowed and typed into a form in Batcave's browser and in the owner's Chrome (a card in a payment frame), `batcave frames add` and `categories add --cannot-pay` with their windows
 41. [ ] Vault's Mac-only checks for #32 on GitHub's Apple-silicon Mac (test/import-details.mjs, the Mac parts of test/items.mjs and test/numbers.mjs)
