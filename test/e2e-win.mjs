@@ -33,10 +33,13 @@ const run = (exe, args, input, env = process.env) => { const r = spawnSync(exe, 
 const vt = (...a) => {   // batcave.cmd, as an agent runs it: its path has a space, so cmd gets the whole line quoted once more
   const r = spawnSync(S32('cmd.exe'), ['/d', '/s', '/c', `""${CMD}" ${a.map(x => `"${x}"`).join(' ')}"`], { encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: true, timeout: 120000 });
   r.out = (r.stdout || '') + (r.stderr || ''); outs.push(r.out); try { return JSON.parse(r.out.trim().split('\n').pop()); } catch { return { raw: r.out }; } };
-// The owner's commands, with their answers typed in: a test copy's owner side takes them so (BATCAVE_ROOT_TEST; a real
-// install's never does, it wants a person at a console).
-const owner = (input, ...a) => run(join(APP, 'node.exe'), [join(APP, 'setup', 'batcave-root.mjs'), ...a], input, { ...process.env, BATCAVE_ROOT_TEST: '1' });
-const background = () => run(join(APP, 'node.exe'), [join(APP, 'setup', 'apply-win.mjs'), 'update', '--background', '--instance', 't']);
+// The owner's commands, as the owner side runs them underneath once Windows has approved (setup/batcave-root.mjs): the
+// owner's tool for a login, the installer for the rest. The owner side itself wants a person at a console, and a copy
+// in Program Files never takes typed answers, so it isn't run here (the Mac's e2e does the same).
+const ownerTool = (input, ...a) => run(join(APP, 'node.exe'), [join(APP, 'cli', 'batcave-admin.mjs'), ...a], input, { ...process.env, BATCAVE_DIR: L.data, BATCAVE_APP: APP });
+const installer = (...a) => run(join(APP, 'node.exe'), [join(APP, 'setup', 'apply-win.mjs'), ...a, '--instance', 't']);
+const background = () => installer('update', '--background');
+const helperExe = () => join(APP, 'BatcaveService.exe');
 const ver = () => { try { return readFileSync(join(APP, 'VERSION'), 'utf8').trim(); } catch { return 'none'; } };
 const closeAll = () => { for (const t of vt('tabs').tabs || []) vt('close', `tab=${t.tab}`); };
 const serve = dir => { mkdirSync(join(TR, 'latest', 'download'), { recursive: true }); writeFileSync(join(TR, 'latest', 'download', 'manifest.json'), readFileSync(join(dir, 'manifest.json'))); /* contents only: copyFileSync is refused in the locked folder */ rmSync(join(L.state, 'checked'), { force: true }); };
@@ -72,8 +75,10 @@ try {
   const sddl = p => run(S32('WindowsPowerShell\\v1.0\\powershell.exe'), ['-NoProfile', '-Command', `(Get-Acl -LiteralPath '${p}').Sddl`]).out.trim();
   const appW = W.writers(sddl(APP)), TI = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464';
   check('only Windows and administrators can change the program', appW.length > 0 && appW.every(s => ['SY', 'BA', 'S-1-5-18', 'S-1-5-32-544', TI].includes(s)), appW.join());
-  let readable = true; try { readdirSync(L.data); } catch { readable = false; }
-  check('the batcave folder is closed, even to an administrator', !readable);
+  // The batcave folder: only Windows and the service. An administrator can't even read its list; one with backup rights
+  // switched on (as on GitHub's machines) can, and then it must name those two and nobody else.
+  const dataSddl = run(helperExe(), ['sddl', L.data]).out.trim(), dataIds = W.aces(dataSddl).map(a => a.sid);
+  check('the batcave folder is the service\'s and Windows\' alone', !/^O:/.test(dataSddl) || (dataIds.length > 0 && dataIds.every(x => ['SY', 'S-1-5-18', L.serviceSid].includes(x))), dataSddl);
   const pids = run(S32('WindowsPowerShell\\v1.0\\powershell.exe'), ['-NoProfile', '-Command', `Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like '${APP}\\*' } | ForEach-Object ProcessId`]).out.split(/\s+/).filter(Boolean);
   const listens = run(S32('netstat.exe'), ['-ano', '-p', 'TCP']).out.split('\n').filter(l => /LISTENING/.test(l) && pids.includes(l.trim().split(/\s+/).pop()));
   check('nothing the batcave runs listens on a network port', pids.length > 0 && !listens.length, `processes ${pids.join()}; ${listens.join(' | ')}`);
@@ -83,36 +88,36 @@ try {
   const chromeBorn = () => { try { return statSync(join(APP, 'chrome', 'chrome-win64', 'chrome.exe')).birthtimeMs; } catch { return 0; } };
   const CH0 = chromeBorn();
 
-  owner(TPASS + '\n', 'add', SITE, TUSER); st = vt('status');
-  check('the owner saves a login', st.logins === 1, JSON.stringify(st));
+  r = ownerTool(TPASS, 'add', SITE, TUSER); st = vt('status');
+  check('the owner saves a login', st.logins === 1, `${JSON.stringify(st)} | ${r.out.trim()}`);
 
   console.log('== self-update');
-  serve(rel('0.0.2')); r = owner('', 'update');
+  serve(rel('0.0.2')); r = installer('update');
   check('a newer release is installed', ver() === '0.0.2', r.out.split('\n').slice(-4).join(' | '));
   check('the update kept the batcave\'s own Chrome', CH0 && chromeBorn() === CH0);
   st = vt('status'); check('every login kept across the update, and the gateway answers', st.logins === 1 && st.version === '0.0.2', JSON.stringify(st));
-  serve(tampered); r = owner('', 'update');
+  serve(tampered); r = installer('update');
   check('a download that doesn\'t match its manifest is refused', ver() === '0.0.2' && /does not match its manifest/.test(r.out), r.out.split('\n').slice(-3).join(' | '));
-  serve(rel('0.0.1')); r = owner('', 'update');
+  serve(rel('0.0.1')); r = installer('update');
   check('an older release is not installed', ver() === '0.0.2', r.out.split('\n').slice(-3).join(' | '));
-  r = run(join(APP, 'node.exe'), [join(APP, 'setup', 'apply-win.mjs'), 'apply', '--release', rel('0.0.1'), '--instance', 't']);
+  r = installer('apply', '--release', rel('0.0.1'));
   check('apply refuses a downgrade outright', ver() === '0.0.2' && r.code !== 0, r.out.split('\n').slice(-3).join(' | '));
-  serve(rel('0.0.3')); r = owner('', 'update'); st = vt('status');
+  serve(rel('0.0.3')); r = installer('update'); st = vt('status');
   check('a broken release is rolled back, the old one answers', ver() === '0.0.2' && st.version === '0.0.2', `${JSON.stringify(st)} | ${r.out.split('\n').slice(-3).join(' | ')}`);
 
   console.log('== self-update in the background');
   serve(rel('0.0.6')); vt('open', 'url=https://example.com/'); background();
   check('waits while an agent has a tab open and is active', ver() === '0.0.2');
-  closeAll(); owner('', 'updates', 'off'); rmSync(join(L.state, 'checked'), { force: true }); background();
+  closeAll(); installer('updates', 'off'); rmSync(join(L.state, 'checked'), { force: true }); background();
   check('updates off: the background check does nothing', ver() === '0.0.2');
-  owner('', 'updates', 'on'); rmSync(join(L.state, 'checked'), { force: true }); r = background();
+  installer('updates', 'on'); rmSync(join(L.state, 'checked'), { force: true }); r = background();
   check('with no tab open, the background check updates', ver() === '0.0.6', r.out.split('\n').slice(-3).join(' | '));
   background();
   const log = (() => { try { return readFileSync(join(L.state, 'update.log'), 'utf8'); } catch { return ''; } })();
   check('it checks at most once a day', Date.now() - statSync(join(L.state, 'checked')).mtimeMs < 300000 && (log.match(/updated /g) || []).length === 2, log.split('\n').slice(-3).join(' | '));
-  r = owner('', 'repair'); st = vt('status');
+  r = installer('repair'); st = vt('status');
   check('repair puts the same version back and keeps every login', st.version === '0.0.6' && st.logins === 1 && st.locked === false, JSON.stringify(st));
-  r = run(join(APP, 'node.exe'), [join(APP, 'setup', 'apply-win.mjs'), 'update', '--or-repair', '--instance', 't']); st = vt('status');
+  r = installer('update', '--or-repair'); st = vt('status');
   check('the installer run again on the newest version: repairs, every login kept', /repairing/i.test(r.out) && st.version === '0.0.6' && st.logins === 1, `${JSON.stringify(st)} | ${r.out.split('\n').slice(-3).join(' | ')}`);
 
   console.log('== the password never leaves the batcave');
@@ -122,7 +127,7 @@ try {
   check('the saved password is in no reply and no update file', !found.length, found.join(', '));
 } finally {
   console.log('== uninstall');
-  const r = owner('DELETE\n', 'uninstall');
+  const r = installer('uninstall', '--yes');
   const left = [APP, L.root].filter(p => existsSync(p));
   if (W.serviceState(L.service)) left.push('the service');
   if (run(S32('schtasks.exe'), ['/query', '/tn', L.task]).code === 0) left.push('the task');
