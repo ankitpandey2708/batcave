@@ -1,6 +1,6 @@
 # Batcave
 
-Lets AI agents (Claude Code, Codex) sign in to websites, type 2FA codes and hand in your documents, without ever seeing the passwords, codes or files. Runs on your computer, no cloud; everything is sealed with post-quantum encryption (ML-KEM plus P-256).
+🦇 Lets AI agents (Claude Code, Codex) sign in to websites, type 2FA codes and hand in your documents, without ever seeing the passwords, codes or files. Runs on your Mac or Windows PC, no cloud; everything is sealed with post-quantum encryption (ML-KEM plus P-256).
 
 **Status:** works on a Mac (Apple silicon, macOS 26+, Google Chrome) and on Windows 11, where some checks on a real PC are still open: [CHECKLIST.md](CHECKLIST.md). Releases come from GitHub, checked against their checksum ([SECURITY.md](SECURITY.md)).
 
