@@ -46,7 +46,7 @@
 
 **`batcave missing`.** It reads the gateway's own log and shows which sites agents asked to sign in to and could not, as `batcave log` already does, with what Batcave holds for each now. Which of them Chrome has a login for is worked out by the command itself, as you, from the site addresses in Chrome's own list. It never reads a password, and nothing is sent or shown unless someone runs it.
 
-**Locked accounts.** At most 15 sign-ins an hour, and 2 failed tries per site an hour.
+**Locked accounts.** At most 15 sign-ins an hour, and 5 failed password tries per site an hour (a try that typed no password doesn't count).
 
 ## What it doesn't protect against
 

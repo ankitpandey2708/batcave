@@ -253,10 +253,10 @@ try {
   const ways = []; n = posts.length;
   for (const w of ['pots', 'names', 'script', 'quiet']) { r = await call('login', { in: 'chrome', url: at('getform') + '/' + w }); ways.push(`${w}: ${r.result}`); }
   const reached = posts.slice(n).filter(p => p.carriedPassword && p.boxes).length;
-  await newHour([-1, -1].map(() => ({ at: Date.now(), origin: at('show'), failed: true }))); await until(async () => (await call('browser')).browsers[0]?.open, 40000);
+  await newHour([-1, -1, -1, -1, -1].map(() => ({ at: Date.now(), origin: at('show'), failed: true }))); await until(async () => (await call('browser')).browsers[0]?.open, 40000);
   r = await call('login', { in: 'chrome', url: at('getform') + '/button' }); ways.push(`button: ${r.result}`);
   check('a form sent by GET in any other way: no password in an address', !posts.slice(n).some(p => (p.query || '').includes(PASS)) && !ways.some(w => /: signed_in$/.test(w)) && reached > 0, `${ways.join(', ')}; ${reached} went as POST instead; in an address: ${posts.slice(n).filter(p => (p.query || '').includes(PASS)).map(p => p.host + p.path).join() || 'none'}`);
-  // Two wrong tries at a site, and a third by way of another site that leads there.
+  // Five wrong tries at a site, and a sixth by way of another site that leads there.
   n = posts.length; r = await call('login', { in: 'chrome', url: at('plain') + '/to-show' });
   check('failed tries count for the site it ends up on', r.result === 'capped' && !(await sites()).length, `${r.result}: ${r.why || ''}`);
   // Codes: not where one was mailed, not in another form, not two clicks on.

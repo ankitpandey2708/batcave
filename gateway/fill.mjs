@@ -338,7 +338,7 @@ async function signIn(tab, store, { account, allowHttpLocal = false, check } = {
     if (!(await checkPassed(tab))) return { result: 'bot_check', why: 'the site wants "verify you are human" and one tick did not pass it; a person has to do it', origin };
     await pressEnter(tab);
     pw = await waitFor(tab, f => visiblePw(tab, f, mainFrame, origin), 10000);
-    if (!pw) return { result: 'not_signed_in', why: `no password box appeared after the name: the site may be asking for something else first, or holding this browser back (${tab.outside ? 'look at the page there with your own browser tool' : 'batcave see shows the page'})`, origin };
+    if (!pw) return { result: 'not_signed_in', noPassword: true, why: `no password box appeared after the name: the site may be asking for something else first, or holding this browser back (${tab.outside ? 'look at the page there with your own browser tool' : 'batcave see shows the page'})`, origin };
     pw = await settled(tab, pw, mainFrame, origin);
     if (!pw) return { result: 'not_signed_in', why: 'the password box went away again after the name', origin };
     if (originOf(await tab.url()) !== origin) return { result: 'refused', why: 'the page moved to a different site', origin };

@@ -22,7 +22,7 @@ import { lockPipes } from './pipes-win.mjs';
 const THIS_BOX = process.platform === 'win32' ? 'this PC' : 'this Mac';   // the machine, in what agents are told
 const DIR = process.env.BATCAVE_DIR || join(homedir(), '.batcave');
 const ALLOW_HTTP_LOCAL = process.env.BATCAVE_ALLOW_HTTP_LOCAL === '1';   // tests only
-const CAPS = { perHour: ALLOW_HTTP_LOCAL ? 100 : 15, perSitePerHour: 2, outsidePerHour: 5 };   // so a confused agent can't lock an account (tests run more)
+const CAPS = { perHour: ALLOW_HTTP_LOCAL ? 100 : 15, perSitePerHour: 5, outsidePerHour: 5 };   // so a confused agent can't lock an account (tests run more)
 // The installed version, for status (the updater reads it to wait for a quiet moment).
 const VERSION = (() => { try { return readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'VERSION'), 'utf8').trim(); } catch { return 'dev'; } })();
 let lastUsed = Date.now();   // the last agent command, so an update never restarts the browser mid-task
@@ -629,7 +629,10 @@ async function signInOn(t, origin, account, check) {
 const notAllowed = where => ({ result: 'not_allowed', why: `the owner has not let the batcave sign in inside that browser. Do the job in the batcave's own browser (batcave open), or tell the owner: they allow it with batcave browser ${String(where).replace(/[^\w.-]/g, '').slice(0, 10)}` });
 // What a try counts as, once it is over.
 function counted(attempt, r) {
-  if (r.result === 'not_signed_in') attempt.failed = true;
+  // Only a try that typed a password counts against the site's hourly tries (the owner's call, 30 Dec): one that stopped
+  // before any password box (the name, and no password box after it) can't lock an account.
+  if (r.result === 'not_signed_in' && !r.noPassword) attempt.failed = true;
+  delete r.noPassword;
   if (['which_account', 'no_login', 'other_way', 'owner_only', 'batcave_only', 'not_found', 'no_browser'].includes(r.result)) delete attempt.outside;   // nothing was typed there
   saveFills(); return r;
 }

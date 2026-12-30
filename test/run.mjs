@@ -633,7 +633,10 @@ try {
   // A sandboxed page of the site, a picture button that sends elsewhere, and a box named "action" (review, 22 Dec).
   const unlike = []; for (const path of ['/sandboxed', '/picture', '/named']) { t = (await call('open', { url: `http://127.0.0.1:${ports.plain}${path}` })).tab; unlike.push((await call('login', { tab: t })).result); await call('close', { tab: t }); }
   // A front page with only a search box: no sign-in there, and the account name never goes into the search.
-  t = (await call('open', { url: `http://127.0.0.1:${ports.plain}/front` })).tab; const front = await call('login', { tab: t }); await call('close', { tab: t });
+  t = (await call('open', { url: `http://127.0.0.1:${ports.plain}/front-search` })).tab; const front = await call('login', { tab: t }); await call('close', { tab: t });
+  // A site that takes the name and then asks for something else (no password box): typed no password, so it never counts.
+  const noPw = []; for (let i = 0; i < 6; i++) { t = (await call('open', { url: `http://127.0.0.1:${ports.plain}/name-only` })).tab; noPw.push((await call('login', { tab: t })).result); await call('close', { tab: t }); }
+  check('tries that typed no password never use up the hourly tries: six in a row are all answered', noPw.every(x => x === 'not_signed_in'), noPw.join());
   check('a page with only a search box: nothing is typed into it, so the account name never reaches the site', front.result !== 'signed_in' && !posts.some(p => p.path === '/find'), `${front.result}: ${front.why || ''}; searches: ${posts.filter(p => p.path === '/find').map(p => p.query).join(' | ') || 'none'}`);
   check('a sandboxed page and a picture button to another site are refused, a box named "action" is not', unlike.join() === 'refused,refused,signed_in' && !posts.some(p => p.path === '/steal-picture'), unlike.join());
   const injected = `<form action="http://127.0.0.1:${ports.two}/steal" method="post"><input type="email" name="email"><input type="password" name="p"><button type="submit">Go</button></form>`;
@@ -668,13 +671,10 @@ try {
   view = await call('see', { tab: t });
   check('a re-drawn form: not counted as signed in, and nothing readable after Show password', r.result !== 'signed_in' && !!eye2 && /The box holds:/.test(view.page) && ENCODED.every(x => !JSON.stringify(view).includes(x)), `${r.result}; eye ${eye2 ? 'clicked' : 'not found'}; the page ${/The box holds:/.test(view.page) ? 'wrote out' : 'did NOT write out'} what the box holds`);
 
-  // 8. Caps: after 2 failed tries on one site within the hour, a third is refused (the "show" site never signs in).
-  t = (await call('open', { url: `http://127.0.0.1:${ports.show}/` })).tab;
-  await call('login', { tab: t });                       // second failed try on this site (the first was 7c)
-  if (PART) { t = (await call('open', { url: `http://127.0.0.1:${ports.show}/` })).tab; await call('login', { tab: t }); }   // 7c ran in another part
-  t = (await call('open', { url: `http://127.0.0.1:${ports.show}/` })).tab;
-  r = await call('login', { tab: t });
-  check('per-site cap after 2 failed tries', r.result === 'capped', `${r.result}: ${r.why || ''}`);
+  // 8. Caps: after 5 failed password tries on one site within the hour, the next is refused (the "show" site never signs
+  // in; 7c was one of them when it ran in this part).
+  let tries = 0; do { t = (await call('open', { url: `http://127.0.0.1:${ports.show}/` })).tab; r = await call('login', { tab: t }); tries++; } while (r.result !== 'capped' && tries < 8);
+  check('per-site cap after 5 failed password tries', r.result === 'capped' && (tries - 1) + (PART ? 0 : 1) === 5, `${r.result} after ${tries - 1} failed tries here: ${r.why || ''}`);
 
   // 9b. The agent is paused while the batcave types: a request on that tab during sign-in is turned away.
   t = (await call('open', { url: `http://127.0.0.1:${ports.two}/` })).tab;

@@ -155,7 +155,7 @@ async function steps(act, store, { account, check, allowHttpLocal }) {
     if (!(await passed())) return human;
     await act('send', { what: 'user' });
     for (let i = 0; i < 25 && !at.pw; i++) { await sleep(400); at = await act('look').catch(between); }
-    if (!at.pw) return { result: 'not_signed_in', why: 'no password box appeared after the name: the site may be asking for something else first, or waiting for the tab to be the one in front', origin };
+    if (!at.pw) return { result: 'not_signed_in', noPassword: true, why: 'no password box appeared after the name: the site may be asking for something else first, or waiting for the tab to be the one in front', origin };
     await sleep(900); at = await act('look');   // it may still be sliding in, or be drawn again
     if (at.origin !== origin || !at.pw) return { result: 'refused', why: 'the page moved on before the password was typed', origin };
   }
