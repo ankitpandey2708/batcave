@@ -27,7 +27,10 @@ done
 if [ -z "$TEST" ]; then
   [ -z "$(git status --porcelain)" ] || fail "commit everything first"
   [ "$(git rev-parse --abbrev-ref HEAD)" = main ] || fail "release from main"
-  git fetch -q origin main && [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || fail "main is not the same as GitHub's"
+  # This commit must be on GitHub's main; commits after it may only change notes (*.md), which no test run looks at, so a
+  # checklist push while the tests run doesn't hold the release back (it did for 0.1.7, 30 Dec).
+  git fetch -q origin main && git merge-base --is-ancestor HEAD origin/main || fail "this commit is not on GitHub's main"
+  [ -z "$(git diff --name-only HEAD origin/main | grep -v '\.md$')" ] || fail "main has newer code than this commit: release that instead"
   [ -n "$NOTES" ] || fail "give --notes"
 else
   [ -n "$OUT" ] || fail "--test needs --out"
