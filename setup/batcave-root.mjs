@@ -107,9 +107,10 @@ async function typed(prompt, hidden = false) {
         for (const ch of d) {
           if (ch === '\r' || ch === '\n') { process.stdin.setRawMode(false); process.stdin.pause(); process.stdin.off('data', on); process.stdout.write('\n'); done(s); return; }
           if (ch === '\u0003') { process.stdin.setRawMode(false); process.stdout.write('\n'); fail('stopped; nothing changed'); return; }
-          if (ch === '\b' || ch === '\x7f') { if (s) { s = [...s].slice(0, -1).join(''); if (!hidden) process.stdout.write('\b \b'); } continue; }
+          if (ch === '\b' || ch === '\x7f') { if (s) { s = [...s].slice(0, -1).join(''); process.stdout.write('\b \b'); } continue; }
           if (ch < ' ') continue;
-          s += ch; if (!hidden) process.stdout.write(ch);
+          // hidden: a star a character, so a paste shows it landed (once), and the text itself never shows
+          s += ch; process.stdout.write(hidden ? '*' : ch);
         }
       };
       process.stdin.on('data', on);
