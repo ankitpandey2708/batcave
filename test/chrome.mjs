@@ -180,6 +180,9 @@ try {
 
   if (part(3)) {
   await newHour();
+  n = posts.length; r = await call('login', { in: 'chrome', url: at('plain') + '/front-search' });
+  check('a page with only a search box: nothing is typed into it in Chrome either', r.result !== 'signed_in' && !posts.slice(n).some(p => p.path === '/find'), `${r.result}; ${posts.slice(n).map(p => p.path).join()}`);
+  await newHour();
   r = await signIn('code'); const kept = await sites();
   check('a code the batcave has no key for: said so, and its tab stays for it', r.result === 'needs_code' && kept.length === 1, `${r.result}; tabs ${kept.length}`);
   for (const t of (await list()).filter(p => p.type === 'page' && p.url.startsWith('http'))) await local('/json/close/' + t.id);

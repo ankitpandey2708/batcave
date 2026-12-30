@@ -15,6 +15,10 @@ globalThis.batcave ??= (() => {
   const originOf = u => { try { return new URL(u, document.baseURI).origin; } catch { return null; } };
   const here = () => self.origin === location.origin ? location.origin : 'null';   // a page its site shut in a sandbox is not the site
   const isUser = el => ['text', 'email', 'tel'].includes(el.type) || /username|email/.test(el.getAttribute('autocomplete') || '');
+  // With no password box, only a box that asks who you are (never a search box, which would send the name to the site as a
+  // search). The same words as gateway/fill.mjs's isNameBox.
+  const hintOf = el => ['name', 'id', 'placeholder', 'aria-label'].map(a => el.getAttribute(a) || '').join(' ').slice(0, 300);
+  const isName = el => el.type === 'email' || /username|email|webauthn|tel/.test(el.getAttribute('autocomplete') || '') || (['text', 'tel'].includes(el.type) && /e-?mail|user|log-?in|identi|account|phone|mobile/i.test(hintOf(el)) && !/search/i.test(hintOf(el)));
   // The same words as gateway/fill.mjs (test/chrome.mjs checks they are).
   const CODE_HINT = /one.?time|otp|totp|authenticator|2fa|mfa|two.?factor|two.?step|2.?step|verification.?code|security.?code|auth.?code|passcode/i;
   const ASKS_CODE = /authenticat|two.?factor|two.?step|2.?step|2fa|mfa|multi.?factor|verification code|security code|one.?time|\b6.?digit|six.?digit|code (from|in) (your|the) .{0,30}app/i;
@@ -61,7 +65,7 @@ globalThis.batcave ??= (() => {
       refs.pw = pws.find(el => shows(el)) || pws.find(el => shows(el, true)) || null;
       const users = all.filter(el => isUser(el) && shows(el) && (!refs.pw || (el.compareDocumentPosition(refs.pw) & 4)));
       const near = refs.pw?.form ? users.filter(el => el.form === refs.pw.form) : users;
-      refs.user = (refs.pw ? near.at(-1) || users.at(-1) : users.find(el => /username|email/.test(el.getAttribute('autocomplete') || '') || el.type === 'email') || users[0]) || null;
+      refs.user = (refs.pw ? near.at(-1) || users.at(-1) : users.find(el => /username|email/.test(el.getAttribute('autocomplete') || '') || el.type === 'email') || users.find(isName)) || null;
       return { origin: here(), user: !!refs.user, pw: !!refs.pw, sendsTo: sendsTo(refs.pw || refs.user) };
     },
     // Checks the page and the box, and types, in one go. true only if the box now holds exactly what was given. A page too
