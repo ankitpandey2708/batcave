@@ -25,7 +25,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { closeSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync,
-  rmSync, statSync, writeFileSync, appendFileSync, utimesSync } from 'node:fs';
+  rmSync, mkdtempSync, statSync, writeFileSync, appendFileSync, utimesSync } from 'node:fs';
 import net from 'node:net';
 import { dirname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -217,6 +217,39 @@ export function firewallArgs(L, add) {
 }
 const sc = (...a) => run(join(SYS32, 'sc.exe'), a);
 /** The service's state: null if there is no such service, else STOPPED, RUNNING, ... and its exit code. */
+// The hourly self-update task, as Windows keeps it: every hour (and at once after the PC was off at that hour), as
+// SYSTEM unless told whose, one run at a time, and on battery too: schtasks' own default is mains power only, which left
+// a laptop on battery without its updates (seen on a real PC, 30 Dec).
+const xmlText = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+export function taskXml(command, args, user = 'S-1-5-18') {
+  const principal = user === 'S-1-5-18' ? '<UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel>' : `<UserId>${xmlText(user)}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel>`;
+  return `<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>Batcave: checks for a newer release (once a day) and puts it in</Description></RegistrationInfo>
+  <Triggers><TimeTrigger><Repetition><Interval>PT1H</Interval></Repetition><StartBoundary>2026-01-01T00:00:00</StartBoundary><Enabled>true</Enabled></TimeTrigger></Triggers>
+  <Principals><Principal id="Author">${principal}</Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <ExecutionTimeLimit>PT2H</ExecutionTimeLimit>
+    <Enabled>true</Enabled>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>${xmlText(command)}</Command><Arguments>${xmlText(args)}</Arguments></Exec></Actions>
+</Task>
+`;
+}
+// A task made before that (mains power only) is put right where it stands: its settings only, so a run under way
+// (an update runs inside this task) goes on. 'fixed', 'ok' (already right), or 'failed'.
+export function taskOnBattery(name) {
+  const i = name.lastIndexOf('\\'), env = { ...process.env, TP: name.slice(0, i + 1) || '\\', TN: name.slice(i + 1) };
+  const r = run(join(SYS32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command',
+    '$t = Get-ScheduledTask -TaskPath $env:TP -TaskName $env:TN -ErrorAction Stop; if ($t.Settings.DisallowStartIfOnBatteries -or $t.Settings.StopIfGoingOnBatteries) { $t.Settings.DisallowStartIfOnBatteries = $false; $t.Settings.StopIfGoingOnBatteries = $false; Set-ScheduledTask -InputObject $t -ErrorAction Stop | Out-Null; \'fixed\' } else { \'ok\' }'], { env });
+  const said = (r.stdout || '').trim();
+  return r.status === 0 && ['fixed', 'ok'].includes(said) ? said : 'failed';
+}
+
 export function serviceState(name) {
   const r = sc('query', name);
   if (/1060/.test(r.stdout) || r.status === 1060) return null;
@@ -255,11 +288,13 @@ export function system(L) {
       sc('failureflag', name, '1');
     },
     removeService(name) { if (serviceState(name)) sc('delete', name); },
-    task(name, app) {   // the hourly check; never changed once there, since an update runs inside it
-      if (run(join(SYS32, 'schtasks.exe'), ['/query', '/tn', name]).status === 0) return;
-      const tr = `"${join(app, 'node.exe')}" "${join(app, 'setup', 'apply-win.mjs')}" update --background${L.instance ? ' --instance ' + L.instance : ''}`;
-      const r = run(join(SYS32, 'schtasks.exe'), ['/create', '/tn', name, '/sc', 'hourly', '/ru', 'SYSTEM', '/rl', 'HIGHEST', '/tr', tr, '/f']);
-      if (r.status !== 0) return 'the self-update task did not start; batcave repair starts it';
+    task(name, app) {   // the hourly check; never made again once there, since an update runs inside it: only its power rules are put right
+      if (run(join(SYS32, 'schtasks.exe'), ['/query', '/tn', name]).status === 0) { taskOnBattery(name); return; }
+      const dir = mkdtempSync(join(L.state, 'task-')), file = join(dir, 'task.xml');
+      try {
+        writeFileSync(file, '\ufeff' + taskXml(`"${join(app, 'node.exe')}"`, `"${join(app, 'setup', 'apply-win.mjs')}" update --background${L.instance ? ' --instance ' + L.instance : ''}`), 'utf16le');
+        if (run(join(SYS32, 'schtasks.exe'), ['/create', '/tn', name, '/xml', file, '/f']).status !== 0) return 'the self-update task did not start; batcave repair starts it';
+      } finally { rmSync(dir, { recursive: true, force: true }); }
     },
     firewall(add) {   // put in fresh each time (the delete fails quietly when there is none)
       run(join(SYS32, 'netsh.exe'), firewallArgs(L, false));

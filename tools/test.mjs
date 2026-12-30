@@ -40,6 +40,7 @@ const SUITES = [
   ...parts('screen', 'screen.mjs', 3, { needs: ['key'], mac: 'runs the Mac setup scripts (bash, launchd, dscl stand-ins); the Windows first-run screen is in CHECKLIST.md' }),
   { name: 'update', file: 'update.mjs', needs: ['key', 'chrome'], mac: 'updates a Mac install (cli/chrome-setup.swift, setup scripts); Windows update is in CHECKLIST.md' },
   { name: 'win-install', file: 'win-install.mjs', needs: ['key', 'chrome', 'nodezip', 'notadmin'], winOnly: 'the Windows install (service, access lists, install.ps1); the Mac\'s is screen.mjs and e2e' },
+  { name: 'win-task', file: 'win-task.mjs', winOnly: 'the self-update task as Windows keeps it (on battery too); the Mac has launchd' },
   { name: 'e2e', file: 'e2e.sh', never: 'the end-to-end install checks need a real install as root, run by hand (test/e2e.sh, e2e-root.sh, e2e-codes.mjs; Windows: in CHECKLIST.md)' },
 ];
 
