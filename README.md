@@ -2,7 +2,7 @@
 
 Lets AI agents (Claude Code, Codex) sign in to websites, type 2FA codes, upload your documents and fill in your cards, addresses and other details, without seeing any of them. Runs locally on a Mac or Windows PC; everything is sealed with ML-KEM plus P-256.
 
-**Status:** Mac (Apple silicon, macOS 26+, Google Chrome) and Windows 11; open Windows checks are in [CHECKLIST.md](CHECKLIST.md).
+**Status:** Mac (Apple silicon, macOS 26+, Google Chrome) and Windows 10 (1809+) or 11 with a TPM; what is still open is in [CHECKLIST.md](CHECKLIST.md).
 
 ## Install
 
@@ -12,7 +12,7 @@ Mac (Apple silicon), in Terminal:
 curl -fsSL https://raw.githubusercontent.com/ankitpandey2708/batcave/main/install.sh | bash
 ```
 
-Windows 10 or 11, in PowerShell:
+Windows, in PowerShell:
 
 ```
 irm https://raw.githubusercontent.com/ankitpandey2708/batcave/main/install.ps1 | iex
@@ -95,6 +95,6 @@ Run it in your own terminal: whoever sees the code could take the add-on's place
 
 ## Where it comes from
 
-Batcave started from [Vault](https://github.com/udayanwalvekar/vault) 0.10.0 by Udayan Walvekar (MIT, see [LICENSE](LICENSE)). On a Mac it is Vault's design and code, renamed; Batcave adds Windows.
+Batcave started from [Vault](https://github.com/udayanwalvekar/vault) 0.10.0 by Udayan Walvekar (MIT, see [LICENSE](LICENSE)), and takes in Vault's later changes. On a Mac it is Vault's design and code, renamed; Batcave adds Windows.
 
 Nobody outside has audited it.
