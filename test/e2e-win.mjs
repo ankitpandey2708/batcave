@@ -9,7 +9,7 @@
 // A runner has no TPM: the test copy's service gets BATCAVEKEY_SOFTWARE=1 (a software key, which says so in its label),
 // set on its service before the first install starts it.
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as W from '../setup/apply-win.mjs';
@@ -35,7 +35,7 @@ const owner = (input, ...a) => run(join(APP, 'node.exe'), [join(APP, 'setup', 'b
 const background = () => run(join(APP, 'node.exe'), [join(APP, 'setup', 'apply-win.mjs'), 'update', '--background', '--instance', 't']);
 const ver = () => { try { return readFileSync(join(APP, 'VERSION'), 'utf8').trim(); } catch { return 'none'; } };
 const closeAll = () => { for (const t of vt('tabs').tabs || []) vt('close', `tab=${t.tab}`); };
-const serve = dir => { mkdirSync(join(TR, 'latest', 'download'), { recursive: true }); copyFileSync(join(dir, 'manifest.json'), join(TR, 'latest', 'download', 'manifest.json')); rmSync(join(L.state, 'checked'), { force: true }); };
+const serve = dir => { mkdirSync(join(TR, 'latest', 'download'), { recursive: true }); writeFileSync(join(TR, 'latest', 'download', 'manifest.json'), readFileSync(join(dir, 'manifest.json'))); /* contents only: copyFileSync is refused in the locked folder */ rmSync(join(L.state, 'checked'), { force: true }); };
 const svcEnv = () => run(S32('reg.exe'), ['add', `HKLM\\SYSTEM\\CurrentControlSet\\Services\\${L.service}`, '/v', 'Environment', '/t', 'REG_MULTI_SZ', '/d', 'BATCAVEKEY_SOFTWARE=1', '/f']);
 function cleanUp() {
   if (existsSync(join(APP, 'setup', 'apply-win.mjs'))) run(join(APP, 'node.exe'), [join(APP, 'setup', 'apply-win.mjs'), 'uninstall', '--yes', '--instance', 't']);
