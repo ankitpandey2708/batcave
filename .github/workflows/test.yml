@@ -1,12 +1,12 @@
 # Every check that needs no administrator (node tools/test.mjs), on three Windows machines, on every push. The key in
 # software (BATCAVEKEY_SOFTWARE=1; a runner's TPM is not the owner's). Chrome for Testing from Playwright, pinned.
-# The Mac's suites run in apple-silicon.yml.
+# The end-to-end test (test/e2e-win.mjs) is the e2e job, when the installer changed. The Mac's suites are the apple-silicon job.
 name: test
 on:
   push:
-    paths-ignore: ['**.md', 'test/e2e-win.mjs', '.github/workflows/e2e.yml']   # the checklist, README and the like change no code; the end-to-end test runs in e2e.yml
+    paths-ignore: ['**.md']   # the checklist, README and the like change no code
   pull_request:
-    paths-ignore: ['**.md', 'test/e2e-win.mjs', '.github/workflows/e2e.yml']
+    paths-ignore: ['**.md']
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,7 +20,7 @@ jobs:
   test:
     strategy:
       fail-fast: false
-      # Every suite, on three Windows machines at once (~5 min). The Mac's suites are apple-silicon.yml: Batcave on a Mac
+      # Every suite, on three Windows machines at once (~5 min). The Mac's suites are the apple-silicon job: Batcave on a Mac
       # needs Apple silicon (its keys live in that chip's Secure Enclave), which GitHub has been short of since November 2026.
       matrix:
         include:
@@ -80,10 +80,87 @@ jobs:
   # Windows tests pass it is built and published, with the message of the commit that raised VERSION as its
   # "What's new". A version already out is nothing to do. The Mac's two Swift helpers
   # are compiled for Apple silicon on an Intel Mac (tools/release.sh): GitHub's Apple-silicon Macs are scarce, and the
-  # build runs nothing. The Mac's suites (apple-silicon.yml) run and show their result; they don't hold a release back.
+  # build runs nothing. The Mac's suites (the apple-silicon job) run and show their result; they don't hold a release back.
   # Is VERSION out already? Asked on a small Linux machine, so a push that releases nothing never waits for a Mac.
+  # Every suite where a Mac differs from Windows (tools/test.mjs OS_SPECIFIC): setup and update screens, the Secure
+  # Enclave key helper, the gateway with the real key, documents, a second browser, owner commands, agents. Batcave on a
+  # Mac needs Apple silicon, and GitHub has been short of those Macs since November 2026: so a failure or a cancel here
+  # doesn't fail the run (continue-on-error), and a release doesn't wait for it. Make it count once GitHub has Macs to spare.
+  apple-silicon:
+    runs-on: macos-26
+    continue-on-error: true
+    timeout-minutes: 30
+    env:
+      AT_ONCE: 2
+    steps:
+      - uses: actions/checkout@v4
+      - name: Node, the version in tools/node.pin
+        id: pin
+        run: echo "node=$(sed -n 's/^NODE_VERSION=v//p' tools/node.pin)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ steps.pin.outputs.node }}
+      - run: sw_vers && swiftc --version
+      - name: Chrome for Testing, kept between runs
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/ms-playwright
+          key: chrome-${{ runner.os }}-${{ runner.arch }}-${{ env.PLAYWRIGHT_VERSION }}
+      - run: npx -y "playwright@$PLAYWRIGHT_VERSION" install chromium
+      - name: Every suite where a Mac differs (OS_SPECIFIC); REQUIRE_ENCLAVE fails the job on a Mac with no Secure Enclave
+        run: node tools/test.mjs
+        env:
+          REQUIRE_ENCLAVE: '1'
+          OS_SPECIFIC: '1'
+
+  # End to end on Windows: the installer, service, task and self-updates on a test copy, as an administrator (which
+  # GitHub's Windows machines are). Only when the installer or its test changed (or by hand); otherwise it stops at once.
+  e2e:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Did the installer change?
+        id: changed
+        shell: bash
+        run: |
+          before='${{ github.event.before }}'
+          if [ '${{ github.event_name }}' != push ] || [ -z "$before" ] || [ "$before" = 0000000000000000000000000000000000000000 ] || ! git cat-file -e "$before" 2>/dev/null; then echo run=true >> "$GITHUB_OUTPUT"; exit 0; fi
+          if git diff --name-only "$before" HEAD | grep -qE '^(setup/|install\.ps1$|test/(e2e-win|win-release)\.mjs$|\.github/workflows/test\.yml$)'; then echo run=true >> "$GITHUB_OUTPUT"; else echo run=false >> "$GITHUB_OUTPUT"; echo "No installer change: nothing to check."; fi
+      - name: Node, the version in tools/node.pin
+        if: steps.changed.outputs.run == 'true'
+        id: pin
+        shell: bash
+        run: echo "node=$(sed -n 's/^NODE_VERSION=v//p' tools/node.pin)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        if: steps.changed.outputs.run == 'true'
+        with:
+          node-version: ${{ steps.pin.outputs.node }}
+      - name: No virus scan of every file Chrome and the test write (GitHub's throwaway Windows machine only)
+        if: steps.changed.outputs.run == 'true'
+        shell: pwsh
+        run: Set-MpPreference -DisableRealtimeMonitoring $true
+      - name: The pinned Node zip and Chrome for Testing zip, checked against tools/node.pin
+        if: steps.changed.outputs.run == 'true'
+        shell: bash
+        run: |
+          pin() { sed -n "s/^$1=//p" tools/node.pin; }
+          c="$RUNNER_TEMP/cache"; mkdir -p "$c"
+          v=$(pin NODE_VERSION); curl -fsSL -o "$c/node-$v-win-x64.zip" "https://nodejs.org/dist/$v/node-$v-win-x64.zip"
+          cv=$(pin CHROME_WIN_VERSION); curl -fsSL -o "$c/chrome-win64.zip" "https://storage.googleapis.com/chrome-for-testing-public/$cv/win64/chrome-win64.zip"
+          printf '%s  %s\n' "$(pin NODE_WIN_X64_SHA256)" "$c/node-$v-win-x64.zip" "$(pin CHROME_WIN_SHA256)" "$c/chrome-win64.zip" | sha256sum -c -
+          echo "CACHE_DIR=$c" >> "$GITHUB_ENV"
+      - name: End to end
+        if: steps.changed.outputs.run == 'true'
+        shell: bash
+        run: node test/e2e-win.mjs
+        env:
+          TEST_DIR: ${{ runner.temp }}/e2e
+
   new-version:
-    needs: test
+    needs: [test, e2e]   # a release waits for the end-to-end test too
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5

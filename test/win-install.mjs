@@ -220,7 +220,7 @@ function standIn(L, said = []) {
     stop: async () => { s.running = false; said.push('stop'); },
     start: async (n, ...p) => { said.push(['start', ...p].join(' ')); if (!p.length) s.running = true; },
     service: (n, exe) => { s.svc = exe; said.push('service ' + n); }, removeService: () => { s.svc = null; said.push('remove service'); },
-    task: () => { said.push('task'); }, firewall: add => { said.push(add ? 'firewall add' : 'firewall remove'); }, removeTask: () => said.push('remove task'), path: (d, add) => { said.push(add ? 'path add' : 'path remove'); },
+    program: () => {}, task: () => { said.push('task'); }, firewall: add => { said.push(add ? 'firewall add' : 'firewall remove'); }, removeTask: () => said.push('remove task'), path: (d, add) => { said.push(add ? 'path add' : 'path remove'); },
     status: async () => { if (!s.running) return null; if (s.answer) return s.answer(); return { version: readFileSync(join(L.app, 'VERSION'), 'utf8').trim(), logins: s.logins, tabs: 0, idle: 9999 }; },
   });
   return s;

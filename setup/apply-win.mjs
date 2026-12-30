@@ -266,6 +266,16 @@ export function system(L) {
     owner: () => { const r = ps('[Security.Principal.WindowsIdentity]::GetCurrent().User.Value + "|" + [Security.Principal.WindowsIdentity]::GetCurrent().Name'); const [sid, name] = r.stdout.trim().split('|'); return { sid, name }; },
     sddl: (helper, path) => { const r = run(helper, ['sddl', path]); return r.status === 0 ? r.stdout.trim() : null; },
     dir: (helper, path, sddl) => { const r = run(helper, ['dir', path, sddl]); if (r.status !== 0) fail('acl', (r.stderr || '').trim() || 'could not set ' + path); },
+    // The program folder's own access list, never Program Files' inherited one: that gives CREATOR OWNER full control,
+    // so when the installer runs as the built-in Administrator (no approval prompt, as on GitHub's machines) that one
+    // account, not the administrators, would own and could change every file (found by test/e2e-win.mjs, 30 Dec).
+    // Windows and administrators: everything; everyone else (the service, Chrome's sandbox): read and run. Owner:
+    // the administrators, on every file in it.
+    program(dir, everything = false) {
+      const RX = '(OI)(CI)RX', r = run(join(SYS32, 'icacls.exe'), [dir, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', `*S-1-5-32-545:${RX}`, `*S-1-15-2-1:${RX}`, `*S-1-15-2-2:${RX}`, '/Q']);
+      if (r.status !== 0) fail('acl', 'could not set the access list of ' + dir + ': ' + (r.stdout + r.stderr).trim());
+      if (everything && run(join(SYS32, 'icacls.exe'), [dir, '/setowner', '*S-1-5-32-544', '/T', '/C', '/Q'], { timeout: 600000 }).status !== 0) fail('acl', 'could not give the administrators ' + dir);
+    },
     rmtree: (helper, path) => { const r = run(helper, ['rmtree', path], { timeout: 600000 }); if (r.status !== 0) fail('acl', (r.stderr || '').trim() || 'could not delete ' + path); },
     async stop(name) {
       if (!serviceState(name)) return;
@@ -401,7 +411,7 @@ export async function applyRelease(opts) {
     owner: cfg.owner, releases: cfg.releases ?? RELEASES };
   if (!SID.test(cfg.owner?.sid || '')) fail('config', 'config.json names no owner');
 
-  const STAGE = stageName(L); mkdirSync(STAGE);
+  const STAGE = stageName(L); mkdirSync(STAGE); sys.program(STAGE);   // before anything is put in it
   let settled = false, keepChrome = false, was = '', cur = '';
   const oldDir = join(STAGE, 'old'), appDir = join(STAGE, 'app');
   const putBackFiles = () => {   // the old version's files back in the program folder (with the Chrome it kept)
@@ -481,7 +491,7 @@ export async function applyRelease(opts) {
     await sys.stop(L.service);
     if (installed) moveAll(L.app, oldDir, keepChrome ? ['chrome'] : []);
     try {
-      moveAll(appDir, L.app);
+      moveAll(appDir, L.app); sys.program(L.app, true);
       // The folders: made with their access lists, or given them again; only the folders themselves, never what is in them.
       const ids = { svc: L.serviceSid, owner: cfg.owner.sid };
       for (const [kind, path] of [['root', L.root], ['data', L.data], ['state', L.state], ['downloads', L.downloads]]) sys.dir(helper, path, folderSddl(kind, ids));

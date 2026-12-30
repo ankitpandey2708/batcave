@@ -41,7 +41,7 @@ const SUITES = [
   { name: 'update', file: 'update.mjs', needs: ['key', 'chrome'], mac: 'updates a Mac install (cli/chrome-setup.swift, setup scripts); Windows update is in CHECKLIST.md' },
   { name: 'win-install', file: 'win-install.mjs', needs: ['key', 'chrome', 'nodezip', 'notadmin'], winOnly: 'the Windows install (service, access lists, install.ps1); the Mac\'s is screen.mjs and e2e' },
   { name: 'win-task', file: 'win-task.mjs', winOnly: 'the self-update task as Windows keeps it (on battery too); the Mac has launchd' },
-  { name: 'e2e', file: 'e2e.sh', never: 'the end-to-end install checks need an administrator: on a Mac run by hand (test/e2e.sh, e2e-root.sh, e2e-codes.mjs); on Windows test/e2e-win.mjs, in .github/workflows/e2e.yml' },
+  { name: 'e2e', file: 'e2e.sh', never: 'the end-to-end install checks need an administrator: on a Mac run by hand (test/e2e.sh, e2e-root.sh, e2e-codes.mjs); on Windows test/e2e-win.mjs, the e2e job of .github/workflows/test.yml' },
 ];
 
 // The whole log goes to a file per suite; the summary line is read from it.
@@ -68,7 +68,7 @@ if (MAC) {   // build as tools/test.sh does; a build that fails is a failure, no
   mkdirSync(join(T, 'probe'));
   const probe = spawnSync(join(ROOT, 'gateway/batcavekey'), ['init', join(T, 'probe')], { encoding: 'utf8' });
   have.enclave = have.key = probe.status === 0 || !/no Secure Enclave/.test(probe.stderr) ? true : 'this Mac has no Secure Enclave (a virtual Mac): the batcave\'s keys live there';
-  // REQUIRE_ENCLAVE (apple-silicon.yml): a Mac with none fails the job instead of skipping every suite.
+  // REQUIRE_ENCLAVE (the apple-silicon job of test.yml): a Mac with none fails the job instead of skipping every suite.
   if (have.key !== true && process.env.REQUIRE_ENCLAVE) { console.error(have.key); process.exit(1); }
   rmSync(join(T, 'probe'), { recursive: true, force: true });
 } else if (WIN) have.key = have.enclave = true;

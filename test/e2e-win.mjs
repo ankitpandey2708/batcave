@@ -1,6 +1,6 @@
 // End to end on Windows, as an administrator: the installer and the installed product, on a test copy of Batcave
 // (instance t: service Batcave-t, its own folders, task and command) that never touches a real Batcave. The Mac's is
-// test/e2e.sh. Runs on GitHub's Windows machines (.github/workflows/e2e.yml), which run as an administrator.
+// test/e2e.sh. Runs on GitHub's Windows machines (the e2e job of .github/workflows/test.yml), which run as an administrator.
 //   TEST_DIR=<empty folder> CACHE_DIR=<folder with node-<pin>-win-x64.zip and chrome-win64.zip> node test/e2e-win.mjs
 // Checks the walls, self-updates (a newer release taken, keeping every saved login; one that doesn't match its manifest,
 // an older one and a broken one refused or rolled back; waits while an agent works; the off switch; once a day), repair,
@@ -29,11 +29,13 @@ const TR = join(process.env.ProgramData, 'Batcave-trel');   // the test releases
 
 let passes = 0, fails = 0; const outs = [];
 const check = (name, ok, detail = '') => { if (ok) passes++; else fails++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail && !ok ? '  ' + String(detail).slice(0, 400) : ''}`); };
-const run = (exe, args, input) => { const r = spawnSync(exe, args, { encoding: 'utf8', input, windowsHide: true, timeout: 900000 }); const o = (r.stdout || '') + (r.stderr || ''); outs.push(o); return { code: r.status, out: o }; };
+const run = (exe, args, input, env = process.env) => { const r = spawnSync(exe, args, { encoding: 'utf8', input, env, windowsHide: true, timeout: 900000 }); const o = (r.stdout || '') + (r.stderr || ''); outs.push(o); return { code: r.status, out: o }; };
 const vt = (...a) => {   // batcave.cmd, as an agent runs it: its path has a space, so cmd gets the whole line quoted once more
   const r = spawnSync(S32('cmd.exe'), ['/d', '/s', '/c', `""${CMD}" ${a.map(x => `"${x}"`).join(' ')}"`], { encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: true, timeout: 120000 });
   r.out = (r.stdout || '') + (r.stderr || ''); outs.push(r.out); try { return JSON.parse(r.out.trim().split('\n').pop()); } catch { return { raw: r.out }; } };
-const owner = (input, ...a) => run(join(APP, 'node.exe'), [join(APP, 'setup', 'batcave-root.mjs'), ...a], input);
+// The owner's commands, with their answers typed in: a test copy's owner side takes them so (BATCAVE_ROOT_TEST; a real
+// install's never does, it wants a person at a console).
+const owner = (input, ...a) => run(join(APP, 'node.exe'), [join(APP, 'setup', 'batcave-root.mjs'), ...a], input, { ...process.env, BATCAVE_ROOT_TEST: '1' });
 const background = () => run(join(APP, 'node.exe'), [join(APP, 'setup', 'apply-win.mjs'), 'update', '--background', '--instance', 't']);
 const ver = () => { try { return readFileSync(join(APP, 'VERSION'), 'utf8').trim(); } catch { return 'none'; } };
 const closeAll = () => { for (const t of vt('tabs').tabs || []) vt('close', `tab=${t.tab}`); };
