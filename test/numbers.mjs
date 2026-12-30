@@ -473,7 +473,6 @@ try {
 
   }
   // A page too busy to take the number is asked once, not eight times thirty seconds (longer than a command may take).
-  }
 
   let asks = 0; const busyTab = { numbered: new Set(), before: new Map(), mainFrameId: async () => 'f', send: async m => m === 'Runtime.callFunctionOn' ? (asks++, { result: { value: 'late' } }) : m === 'DOM.resolveNode' ? { object: { objectId: 'o' } } : { executionContextId: 1 } };
   const busy = await fillNumber(busyTab, 7, '123', A.origin);
@@ -603,6 +602,7 @@ try {
   const log16 = readFileSync(join(DIR, 'log.jsonl'), 'utf8'), said16all = [told16.out, went16.out, wrongWord.out, asArgs.out.replace(P_ACCT, ''), yes16.out, cliSave.out, JSON.stringify([p16, again16, late16, acme16]), ...replies.slice(-80)].join('\n');
   check('what was proposed is never in the log, in what the batcave printed, in an answer to the agent or in the owner\'s command line: the log names the item, and that an agent started it', ![P_ACCT, P_IFSC, P_HOLDER].some(v => log16.includes(v) || gwOut.includes(v) || said16all.includes(v)) && /"cmd":"docs propose"[^\n]*"doc":"Acme account"/.test(log16) && /"cmd":"admin docs propose"[^\n]*"doc":"Acme account"[^\n]*"started_by":"an agent, for the owner's fingerprint"/.test(log16)
     && !/admin docs propose-check/.test(log16), (log16.split('\n').filter(l => /propose/.test(l)).slice(0, 2).join(' | ')).slice(0, 300));
+  }
   }
 
   // 17. The hour's allowance for a document's number: 30, as it always was (other saved fields have 100, test/items.mjs).

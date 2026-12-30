@@ -177,6 +177,8 @@ export async function warnOwner(app, text) {
     const [bin, ...pre] = /\.m?js$/i.test(fake) ? [process.execPath, fake] : [fake];
     ok = spawnSync(bin, [...pre, '-e', 'notice', said], { stdio: 'ignore', timeout: 6000, windowsHide: true }).status === 0;
   }
-  const left = (real ? 3000 : Number(process.env.BATCAVE_NOTICE_WAIT_TEST) || 0) - (Date.now() - t0);
+  // The real window stays its three seconds from when it was asked for; a stand-in's wait counts from when it has shown
+  // (starting Node for it takes part of a short wait, and the owner must have the notice before the prompt).
+  const left = real ? 3000 - (Date.now() - t0) : Number(process.env.BATCAVE_NOTICE_WAIT_TEST) || 0;
   if (ok && left > 0) await new Promise(r => setTimeout(r, left));
 }
