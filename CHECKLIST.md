@@ -51,8 +51,8 @@ One line per piece of Batcave, so nothing is left behind, in the order the work 
 30. [x] The first-run screen and setup questions on Windows (test/screen.mjs is the Mac's). Half (30 Dec): seen after the real 0.1.0 install; its list of commands ran into the descriptions (fixed, test/welcome.mjs on both systems). Left: on Windows it always takes the plain path (ui.mjs watching() looks for /dev/tty), so the screen with the question never shows there; the Mac screen's words and its import step (sudo, Chrome's own store) need a Windows version before it does Done on this PC, 30 Dec (0.1.3): the welcome draws its full screen in a Windows console, and batcave import asks its question there (the owner picked Not now: nothing saved).
 
 ## Part 3: still to build
-31. [ ] Bruce uses Batcave on both systems: its socket or pipe, its install line, its words ("install batcave"), the banking and mail refusals kept (Bruce's src/lib/vault.ts; Bruce's checklist 57)
-32. [ ] A real run on this PC: Bruce signs in to a site through Batcave from WhatsApp, and the password never reaches the chat or the session
+31. [x] Bruce uses Batcave on both systems: its socket or pipe, its install line, its words ("install batcave"), the banking and mail refusals kept (Bruce's src/lib/vault.ts; Bruce's checklist 57) — done (30 Dec): Bruce 0.1.15
+32. [x] A real run on this PC: Bruce signs in to a site through Batcave from WhatsApp, and the password never reaches the chat or the session — done (30 Dec, Batcave 0.1.6): Bruce signed in to a site from WhatsApp; its log and Batcave's show only open, login (signed_in), see, close
 33. [ ] The end-to-end checks on a real PC (test/e2e.sh, e2e-root.sh, e2e-codes.mjs are the Mac's)
 
 ## Part 4: later, with the owner (a reboot, a second account, a second machine; uninstall last)
