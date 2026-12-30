@@ -35,7 +35,7 @@ try {
   ok('a damaged sealed key is refused', fails(['get', dir, 'https://site4.example', 'me@example.com']));
   // A program in its place that quits before it is handed anything: an error for the asker, never the end of the gateway.
   const G = join(dir, 'g'), from = join(dirname(fileURLToPath(import.meta.url)), '../gateway'); fs.mkdirSync(G);
-  for (const f of ['store.mjs', 'totp.mjs']) fs.copyFileSync(join(from, f), join(G, f)); fs.writeFileSync(join(G, 'batcavekey'), '#!/bin/sh\necho gone >&2; exit 3\n', { mode: 0o755 }); fs.writeFileSync(join(G, 'batcavekey-win.mjs'), "process.stderr.write('gone\\n'); process.exit(3)\n");
+  for (const f of ['store.mjs', 'totp.mjs', 'categories.json', 'payment-frames.json']) fs.copyFileSync(join(from, f), join(G, f)); fs.writeFileSync(join(G, 'batcavekey'), '#!/bin/sh\necho gone >&2; exit 3\n', { mode: 0o755 }); fs.writeFileSync(join(G, 'batcavekey-win.mjs'), "process.stderr.write('gone\\n'); process.exit(3)\n");
   const { Store } = await import(pathToFileURL(join(G, 'store.mjs')).href); let said = ''; await new Store(dir).add({ origin: 'https://a.example', username: 'u', secret: 'x'.repeat(8e6) }).catch(e => { said = e.message; });
   ok('the helper stopping early is an error, not a crash', said === 'gone', said.slice(0, 80));
   // The disk fills up half way through saving the list of logins: the save fails, and the list is still the old one.

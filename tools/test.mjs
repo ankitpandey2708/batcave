@@ -27,6 +27,8 @@ const SUITES = [
   { name: 'attach', file: 'attach.mjs', needs: ['key', 'chrome'] },
   { name: 'answers', file: 'answers.mjs', same: true, needs: ['key', 'chrome'] },
   { name: 'numbers', file: 'numbers.mjs', same: true, needs: ['key', 'chrome'] },
+  { name: 'items', file: 'items.mjs', same: true, needs: ['key', 'chrome'] },
+  { name: 'import-details', file: 'import-details.mjs', needs: ['key', 'chrome'], mac: 'reads the cards and addresses the Mac\'s Chrome saved (its Keychain key); on Windows Chrome\'s app-bound encryption keeps them, and Batcave never goes past it' },
   ...parts('chrome', 'chrome.mjs', 7, { needs: ['key', 'chrome'], same: true }),
   { name: 'outside', file: 'outside.mjs', needs: ['key', 'chrome'] },
   { name: 'batcavekey', file: 'batcavekey.mjs', needs: ['key', 'enclave'] },   // the Mac's own helper: a real Secure Enclave

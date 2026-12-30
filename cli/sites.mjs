@@ -146,7 +146,7 @@ export function pick(rows, keep, everything = false) {
   // bytes. So a value also saved for a site that stays out (a bank, say) never goes in under an everyday site's name:
   // something running as you could have planted that row to have the batcave type your bank password into its own page.
   // With everything (batcave import --all), the owner chose to bring in every saved password (21 Dec 2026): nothing is held
-  // back, so a planted row is not caught either. That risk is the owner's, written in SECURITY.md.
+  // back, so a planted row is not caught either. That risk is the owner's.
   const outside = new Set();
   if (!everything) for (const { origin, blob } of rows) if (!origin || !keep.has(origin)) outside.add(blob);
   const seen = new Set(); const out = []; let held = 0;

@@ -2,7 +2,7 @@
 # Puts a Batcave release in place, as root. The first install, every update and `batcave repair` come through here.
 #   apply.sh --release <dir> [--instance <name>] [--releases <url>] [--repair]
 # <dir> holds manifest.json and the tarball the manifest names, as downloaded from GitHub (Batcave trusts the GitHub
-# account that publishes its releases: SECURITY.md).
+# account that publishes its releases).
 #
 # Nothing changes unless the tarball matches the manifest's checksum, the version is newer (the same only with --repair), and Node.js and Google Chrome carry their makers' signatures (Chrome's checked before the batcave's
 # copy gets its own name). If the new gateway doesn't answer with every login still there, the old version is put back.
@@ -207,7 +207,7 @@ if [ -f "$CONFIG" ]; then   # installed: only a newer version (the same with --r
   if newer "$V" "$CUR"; then :; elif [ -n "$REPAIR" ] && [ "$V" = "$CUR" ]; then :; else fail "$V is not newer than the installed $CUR. Nothing changed."; fi
 fi
 [ -z "$(find "$STAGE/src" -type l)" ] || fail "the release contains links. Nothing changed."
-for f in gateway/server.mjs gateway/batcavekey cli/batcave.mjs cli/batcave-admin.mjs cli/chrome-setup setup/apply.sh setup/batcave-root.sh skill/SKILL.md addon/manifest.json; do
+for f in gateway/server.mjs gateway/categories.json gateway/payment-frames.json gateway/batcavekey cli/batcave.mjs cli/batcave-admin.mjs cli/chrome-setup setup/apply.sh setup/batcave-root.sh skill/SKILL.md addon/manifest.json; do
   [ -f "$STAGE/src/$f" ] || fail "the release is missing $f. Nothing changed."
 done
 file "$STAGE/src/gateway/batcavekey" | grep -q 'Mach-O 64-bit executable arm64' || fail "batcavekey is not an Apple silicon program. Nothing changed."

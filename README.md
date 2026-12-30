@@ -1,8 +1,8 @@
 # Batcave
 
-🦇 Lets AI agents (Claude Code, Codex) sign in to websites, type 2FA codes and hand in your documents, without ever seeing the passwords, codes or files. Runs on your Mac or Windows PC, no cloud; everything is sealed with post-quantum encryption (ML-KEM plus P-256).
+Lets AI agents (Claude Code, Codex) sign in to websites, type 2FA codes, upload your documents and fill in your cards, addresses and other details, without seeing any of them. Runs locally on a Mac or Windows PC; everything is sealed with ML-KEM plus P-256.
 
-**Status:** works on a Mac (Apple silicon, macOS 26+, Google Chrome) and on Windows 11, where some checks on a real PC are still open: [CHECKLIST.md](CHECKLIST.md). Releases come from GitHub, checked against their checksum ([SECURITY.md](SECURITY.md)).
+**Status:** Mac (Apple silicon, macOS 26+, Google Chrome) and Windows 11; open Windows checks are in [CHECKLIST.md](CHECKLIST.md).
 
 ## Install
 
@@ -18,17 +18,19 @@ Windows 10 or 11, in PowerShell:
 irm https://raw.githubusercontent.com/ankitpandey2708/batcave/main/install.ps1 | iex
 ```
 
-It asks once for your password or an administrator's approval, then installs the newest release. Run it again to update or repair. `batcave uninstall` removes it.
+It asks once for your password or an administrator's approval. Run it again to update or repair.
 
 ## How it works
 
-- **Sign-ins.** An agent that hits a login page asks Batcave, which types the saved password, and the 2FA code if you saved the site's key. For "Continue with Google" it signs in to Google first. With nothing saved, it tells the agent which other ways in the page has.
-- **The agent never sees the password.** Batcave runs as its own hidden account with its own browser (on Windows, a service under its own account). It types a password only on the site it was saved for, while the agent's tab is paused. Agents can read, click and type, but can't run code in the page or read the password box.
-- **Keys stay in the chip.** The Mac's Secure Enclave, or a Windows PC's TPM. A copy of Batcave's files opens on no other machine.
-- **Chrome import.** Your saved Chrome passwords come in sorted: banks, email, cloud, admin, social, shopping and government sites stay out unless you add them. On Windows they come from a file you export from Chrome, deleted after the import.
-- **Documents.** Scans of passports, ID and tax cards, licences and company papers, sealed the same way. On sites you allow, agents upload them or Batcave types their numbers, and the agent never gets the file or the number.
-- **Agents use it unprompted.** A short note in every Claude Code and Codex chat, plus a check in Claude Code that speaks up when a page wants a sign-in. `batcave nudges off` removes both.
-- **Updates.** Daily, from this repository's GitHub releases, checked against each release's checksum.
+- **Sign-ins.** Batcave types the saved password, and the 2FA code if you saved the site's key; for "Continue with Google" it signs in to Google first. With nothing saved, it tells the agent the page's other ways in.
+- **Isolation.** Batcave runs as its own hidden account with its own browser (on Windows, a service). It types a password only on the site it was saved for, with the agent's tab paused. Agents can read, click and type, but can't run code in the page or read the password box.
+- **Keys in the chip.** Secure Enclave or TPM: a copy of Batcave's files opens on no other machine.
+- **Chrome import.** Banks, email, cloud, admin, social, shopping and government sites stay out unless you add them. On Windows, from a file you export from Chrome.
+- **Documents.** Scans of passports, ID and tax cards, licences and company papers. On sites you allow, agents upload them or Batcave types their numbers.
+- **Cards, addresses, other details.** Items in categories (Document, Card, Address, Bank account, Personal details; `batcave categories add` makes more). On a site you allow, Batcave types one field per box; agents see field names, never values. After a card is typed, any button press on that site for half an hour waits until the agent says you asked for the purchase. In your own Chrome a card is typed only within 15 minutes of your Allow, including into payment frames (Stripe, Razorpay, Braintree, Adyen).
+- **Details someone sent you.** Your agent proposes them; after Touch ID or Windows' approval, a Batcave window shows every value. Nothing is saved until you press Save.
+- **Nudges.** A note in every Claude Code and Codex chat, and a check in Claude Code when a page wants a sign-in.
+- **Updates.** Daily, from this repo's GitHub releases, checked against their checksum.
 
 ## Commands
 
@@ -51,42 +53,48 @@ It asks once for your password or an administrator's approval, then installs the
 | `batcave docs number "PAN card"` | Saves or changes its number. |
 | `batcave docs` / `docs remove "PAN card"` | Lists documents and expiry dates / deletes one. |
 | `batcave docs allow https://site.com "PAN card"` | Lets agents use that document on that site. A window names the documents and the site; nothing is allowed until you press Allow. `off` stops it. |
+| `batcave items add "Main card" --category Card` | Saves a card, an address or anything else; asks for each field (hidden ones twice, never shown). From an agent's shell: an empty item it may fill with what you told it. |
+| `batcave items` / `items set` / `items open` / `items allow` / `items remove` | As for documents: list (names only), type a field again, show the fields on your own screen, allow on a site, delete. |
+| `batcave items add ... --owner-asked` | An agent's proposal of details you didn't type (fields on its standard input). It saves nothing until you see every value in Batcave's window and press Save. |
+| `batcave categories` / `categories add "Loyalty card" "number:number:hidden" "tier"` | The categories / a new one or new fields. `--pays` and `--cannot-pay` (with a confirming window) are yours; one an agent added counts as able to pay until you say not. |
+| `batcave frames` / `frames add https://pay.example --on https://shop.example` | Payment companies' form frames Batcave types into in your Chrome / one more for one shop, after a window shows both addresses. |
+| `batcave import cards` / `import addresses` | Mac only: brings in what Chrome saved, each shown and named by you. At macOS's prompt press Allow, never Always Allow. On Windows Chrome locks them with app-bound encryption, so use `batcave items add`. |
 | `batcave nudges off` / `on` | Removes or restores the note and check (the skill stays). |
 | `batcave remove https://site.com you@mail.com` | Deletes a login. |
 | `batcave lock` / `unlock` | Stops every sign-in at once (anyone can lock; only you can unlock). |
 | `batcave update` / `updates off` / `updates on` | Updates now / stops or restarts daily updates. |
 | `batcave uninstall` | Removes Batcave and everything in it. |
 
-Your commands ask for your password or fingerprint and need a real terminal, which an agent's shell doesn't have. On Windows they ask through Windows' administrator prompt, then Windows Hello where it is set up, and what you type for them goes into the window that opens. Run them in Windows Terminal or PowerShell. Exceptions:
-- **Ask for nothing, so agents can run them too:** `docs`, `docs add` without `--number` or `--replace`, `downloads`, `missing`, `lock`, `import --list` and `nudges`.
-- **An agent can start these for you, and you still confirm:** connecting Chrome (on a Mac), and allowing a document on a site.
+Your commands ask for your password or fingerprint (on Windows: the administrator prompt, then Windows Hello) and need a real terminal, which an agent's shell doesn't have. Exceptions:
+- **Ask for nothing (agents can run them):** `docs`, `items`, `categories`, `frames`, adding a new document, item or category, `downloads`, `missing`, `lock`, `import --list` and `nudges`.
+- **An agent can start, you confirm:** connecting Chrome (Mac), allowing a document or item on a site, saving an item it proposed. Batcave shows a three-second notice before your computer asks.
 
-Agents use `open`, `see`, `click`, `type`, `login` and the rest through a skill the installer adds. Your own rules for agents (which account for work, where codes arrive) go in `~/.config/batcave/notes.md`.
+Agents use `open`, `see`, `click`, `type`, `login` and the rest through a skill the installer adds. Your rules for agents go in `~/.config/batcave/notes.md`.
 
 ## What a Mac asks you
 
-- **Installing:** your password or Touch ID once; allow your terminal to "administer your computer" (needed to make Batcave's hidden account).
+- **Installing:** your password or Touch ID once; allow your terminal to "administer your computer" (for Batcave's hidden account).
 - **Importing Chrome passwords:** your password again, then Allow.
 - **After that:** nothing, unless you run one of your commands.
 
 ## On Windows: Chrome
 
-Chrome on Windows locks its saved passwords to Chrome itself (app-bound encryption), and Batcave doesn't get past that. So `batcave import` takes the file you export from Chrome instead:
+Chrome on Windows locks its passwords, cards and addresses to itself (app-bound encryption), and Batcave doesn't get past that. `batcave import` takes Chrome's password export instead; cards and addresses go in with `batcave items add`.
 
 1. In Chrome open `chrome://password-manager/settings` and press **Export passwords**. Windows asks for your PIN or password; save the file.
-2. Run `batcave import "C:\Users\you\Downloads\Chrome Passwords.csv"` (add `--list` to see where each site goes first, `--all` to take them all). Risky kinds stay out, by the same lists as on a Mac.
-3. When the import has worked, Batcave overwrites the file and deletes it, and says so. If it didn't work, the file stays: it holds every password in plain text, so delete it yourself if you don't try again. A file that isn't Chrome's export is refused.
+2. Run `batcave import "C:\Users\you\Downloads\Chrome Passwords.csv"` (`--list`, `--all` as on a Mac).
+3. After a successful import Batcave overwrites and deletes the file. If it fails, the file stays: it holds every password in plain text, so delete it yourself.
 
-`batcave browser chrome` on Windows shows a code and these steps, which are yours to do: Chrome on Windows lets no program add an add-on that isn't from its Web Store (only an administrator's policy on a managed PC can), and Batcave doesn't drive Chrome's own pages by screen automation to get round that.
+`batcave browser chrome` on Windows shows a code and these steps (Chrome lets no program install an add-on from outside its Web Store):
 
-1. In Chrome, open `chrome://extensions` and switch on **Developer mode** (top right). It has to stay on: Chrome switches off add-ons loaded this way without it.
+1. In Chrome, open `chrome://extensions` and switch on **Developer mode** (it must stay on).
 2. Press **Load unpacked** and choose the `addon` folder it names.
 3. Type the code on the page that opens (good for 10 minutes).
 
-An agent can't start this on Windows: whoever sees the code can take the add-on's place, so you run it in your own terminal. No native messaging host and nothing in the registry: the add-on connects to Batcave on this PC (127.0.0.1) over the same paired, encrypted line as on a Mac.
+Run it in your own terminal: whoever sees the code could take the add-on's place. The add-on connects to Batcave on 127.0.0.1 over the same paired, encrypted line as on a Mac.
 
 ## Where it comes from
 
 Batcave started from [Vault](https://github.com/udayanwalvekar/vault) 0.10.0 by Udayan Walvekar (MIT, see [LICENSE](LICENSE)). On a Mac it is Vault's design and code, renamed; Batcave adds Windows.
 
-Nobody outside has audited it. [SECURITY.md](SECURITY.md) says what it protects against and what it doesn't.
+Nobody outside has audited it.

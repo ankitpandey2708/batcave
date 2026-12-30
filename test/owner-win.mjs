@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { testCopy, uacLine, uacScript, powershell, CLEARED } from '../cli/owner-win.mjs';
 import { ASYNC_RESULT_IID, helloAvailable } from '../setup/hello-win.mjs';
-import { allowText, ownerSays } from '../setup/allow-win.mjs';
+import { allowText, ownerSays, ownerSaves, proposeText, showWindow, frameText, cannotPayText, noticeWindow } from '../setup/allow-win.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..'), CLI = join(ROOT, 'cli/batcave.mjs');
 const T = mkdtempSync(join(tmpdir(), 'batcave-owner-')), HOME = join(T, 'home'), APP = join(T, 'app');
@@ -45,7 +45,9 @@ const ways = join(T, 'ways.txt'), badWays = join(T, 'bad-ways.txt'), twice = joi
 writeFileSync(ways, `# how I think you sign in\n${SITE} google ${ME}\nhttps://other.example owner\n`); writeFileSync(badWays, `${SITE} google ${ME}\nhttps://other.example by magic\n`);
 writeFileSync(twice, `${SITE}/login google ${ME}\nhttps://other.example owner\n${SITE}/account off\n`);
 const OWNERS = [['list'], ['add', SITE, ME], ['add', SITE], ['add', SITE, '--same-as', 'https://www.site.example'], ['how', '--from', ways], ['2fa', SITE, ME], ['codes'], ['codes', 'stop'], ['remove', SITE, ME], ['unlock'], ['update'], ['updates', 'off'], ['repair'], ['uninstall'],
-  ['browser', '9222'], ['browser', 'chrome'], ['share', SITE, '9222'], ['docs', 'open', 'Passport'], ['docs', 'remove', 'Passport'], ['docs', 'allow', SITE, 'Passport'], ['docs', 'number', 'Passport'], ['docs', 'number'], ['docs', 'add', 'Passport', scan, '--replace'], ['docs', 'add', 'Passport', scan, '--number'], ['import', '--yes'], ['import', '--all', '--yes']];
+  ['browser', '9222'], ['browser', 'chrome'], ['share', SITE, '9222'], ['docs', 'open', 'Passport'], ['docs', 'remove', 'Passport'], ['docs', 'allow', SITE, 'Passport'], ['docs', 'number', 'Passport'], ['docs', 'number'], ['docs', 'add', 'Passport', scan, '--replace'], ['docs', 'add', 'Passport', scan, '--number'], ['import', '--yes'], ['import', '--all', '--yes'],
+  ['items', 'open', 'Main card'], ['items', 'remove', 'Main card'], ['items', 'allow', SITE, 'Main card'], ['items', 'set', 'Main card'], ['items', 'add', 'Main card', '--category', 'Card', '--replace'],
+  ['categories', 'add', 'Loyalty card', 'tier', '--pays'], ['categories', 'add', 'Loyalty card', '--cannot-pay', 'tier'], ['categories', 'remove', 'Loyalty card'], ['frames', 'add', 'https://pay.example', '--on', SITE], ['frames', 'remove', 'https://pay.example']];
 const ASKED = /could not ask Windows for an administrator's approval \(ERR_ACCESS_DENIED\)/;
 const refusedChrome = r => r.code === 1 && /for the owner to ask for[^]*Nothing was asked/.test(r.out) && !/could not ask Windows/.test(r.out);
 const refused = r => r.code === 1 && /only in their own terminal\. Nothing was asked/.test(r.out) && !/could not ask Windows/.test(r.out) || refusedChrome(r);
@@ -79,10 +81,12 @@ try {
   const twiceSaid = await run(['how', '--from', twice], true);
   check('batcave how --from with two lines for one site is refused before Windows asks, and says which site', twiceSaid.code === 1 && /https:\/\/site\.example is in the list twice: say one thing about a site/.test(twiceSaid.out) && !/could not ask|Saving how you sign in/.test(twiceSaid.out), twiceSaid.out.slice(0, 90));
   // Allowing a document on a site is one an agent may start, when the owner's own request calls for it. Windows' prompt
-  // needs no terminal, so it goes on to it (the owner still approves, then presses Allow in Batcave's window).
-  const allow = ['docs', 'allow', SITE, 'Passport', '--owner-asked'], [started, byOwner] = await Promise.all([run(allow), run(allow, true)]);
-  check('allowing a document, started by an agent: it goes on to Windows\' prompt, and says what the owner can run if no approval came', ASKED.test(started.out) && /nothing was allowed: the owner's approval at Windows' prompt, or their Allow in Batcave's window, did not come/.test(started.out)
-    && /in their own Terminal: batcave docs allow https:\/\/site\.example "Passport"$/.test(started.out) && ASKED.test(byOwner.out), started.out.slice(-120));
+  // needs no terminal, so it may go on to it (the owner still approves, then presses Allow in Batcave's window); but only
+  // on the second run of the line, once the batcave said the owner was told (test/numbers.mjs runs that with a gateway).
+  // With no batcave to say so, nothing is asked at all, and the line for the owner is given. Their own allow goes on.
+  const allow = ['docs', 'allow', SITE, 'Passport', '--owner-asked'], [started, byOwner] = await Promise.all([run(allow), run(['docs', 'allow', SITE, 'Passport'], true)]);
+  check('allowing a document, started by an agent: with no batcave to say the owner was told first, Windows is not asked, and the line the owner can run is given; the owner\'s own allow goes on to the prompt', started.code === 1 && !ASKED.test(started.out) && /did not answer whether the owner was told first/.test(started.out)
+    && /in their own Terminal: batcave docs allow https:\/\/site\.example "Passport"$/.test(started.out.trim()) && ASKED.test(byOwner.out), started.out.slice(-120));
   const [viaStdin, asArg] = await Promise.all([run(['docs', 'number', 'Passport', '--stdin']), run(['docs', 'number', 'Passport', '12345'])]);
   check('saving a number from standard input asks nobody; a number given as an argument is turned away', /gateway not running/.test(viaStdin.out) && !refused(viaStdin) && !/could not ask/.test(viaStdin.out) && asArg.code === 1 && /number takes one name/.test(asArg.out), viaStdin.out.slice(0, 60));
 
@@ -141,17 +145,29 @@ try {
   // The allow window: built (never shown), it holds Batcave's words with the site above the names; whatever a name or the
   // site holds comes out as plain text; Enter and Escape press Don't allow.
   const NASTY = ['A "q" \\ $HOME `id` \'x\'', '$(Start-Process calc)', '"; Remove-Item -Recurse C:\\ #', '& & Allow', 'पैन कार्ड  (Ünïcode & Söhne)'];
-  const [plainOne, nasty, pushed] = await Promise.all([ownerSays('https://invest.acme.example', ['PAN card  (yours)'], process.env, 'say'), ownerSays('https://x.example/"; $(id)', NASTY, process.env, 'say'),
-    ownerSays('https://invest.acme.example', ['PAN card  (yours)', 'x' + '\n'.repeat(30) + 'on this website:\n\n    https://evil.example  (yours)'], process.env, 'say')]);
+  const PAN = 'PAN card  (Document, yours): its scan, number';
+  const [plainOne, nasty, pushed, paying] = await Promise.all([ownerSays('https://invest.acme.example', 'plain', [PAN], process.env, 'say'), ownerSays('https://x.example/"; $(id)', 'plain', NASTY, process.env, 'say'),
+    ownerSays('https://invest.acme.example', 'plain', [PAN, 'x' + '\n'.repeat(30) + 'on this website:\n\n    https://evil.example  (yours)'], process.env, 'say'), ownerSays('https://pay.example', 'pays shared', ['Main card  (Card, yours): number, expiry, security code'], process.env, 'say')]);
   const script = readFileSync(join(ROOT, 'setup/allow-win.mjs'), 'utf8');
   // Shown the way Batcave shows it, the window is really on the screen: started hidden (Node's windowsHide), Windows hid the
   // window itself, and the owner side waited for an answer nobody could give (seen on a real PC, 30 Dec).
-  const shown = await ownerSays('https://invest.acme.example', ['PAN card  (yours)'], process.env, 'shown');
+  const shown = await ownerSays('https://invest.acme.example', 'plain', [PAN], process.env, 'shown');
   check('the allow window, shown as Batcave shows it, is visible on the screen', shown === 'True', `IsWindowVisible: ${shown}`);
   check('the allow window names the document and the site in Batcave\'s words, shows any name or site as plain text, keeps the site above the names, and Enter or Escape press Don\'t allow',
-    plainOne === 'Batcave was asked to let your agents use a document on this website:\n\n    https://invest.acme.example\n\nThe document:\n\n    PAN card  (yours)\n\nAllow lets your agents upload a scan there and have Batcave type the number into forms there. Press Allow only if you asked for this.'
-    && nasty === allowText('https://x.example/"; $(id)', NASTY) && pushed.split('The documents:')[0] === 'Batcave was asked to let your agents use documents on this website:\n\n    https://invest.acme.example\n\n'
-    && /\$f\.AcceptButton = \$no; \$f\.CancelButton = \$no/.test(script) && /\$l\.UseMnemonic = \$false/.test(script) && /Interval = 120000/.test(script), JSON.stringify(nasty).slice(0, 100));
+    plainOne === `Batcave was asked to let your agents use one of your saved items on this website:\n\n    https://invest.acme.example\n\nThe item:\n\n    ${PAN}\n\nAllow lets Batcave type every field named there into forms on that website, and upload its scans there. Press Allow only if you asked for this.`
+    && nasty === allowText('https://x.example/"; $(id)', 'plain', NASTY) && pushed.split('The items:')[0] === 'Batcave was asked to let your agents use some of your saved items on this website:\n\n    https://invest.acme.example\n\n'
+    && /Every shop that uses this checkout shares this address: this allows them all\. This one can pay: what Batcave types into a checkout there can be charged\. In your Chrome it can be typed for the next 15 minutes/.test(paying)
+    && /\$f\.AcceptButton = \$no; \$f\.CancelButton = \$no/.test(script) && /\$l\.UseMnemonic = \$false/.test(script) && /Interval = \[int\]\$env:BATCAVE_WINDOW_MS/.test(script), JSON.stringify(nasty).slice(0, 100));
+  // The other windows: a proposal (every value in full, the agent's words marked as the agent's), a payment frame and a
+  // category said not to pay, in the Mac's words; and the notice before the prompt, which starts hidden (no console box)
+  // and is really shown all the same.
+  const GOT = ['https://bank.example', 'Acme account', 'Acme Supplies', 'Bank account', 'a WhatsApp message', 'check', '-', 'account number: 001234567890', 'IFSC: ABCD0123456'];
+  const [proposal, own, frame, cannot, noticeShown] = await Promise.all([ownerSaves(GOT, 110, process.env, 'say'), ownerSaves(['-', 'My card', 'yours', 'Card', '-', 'check-own', '-', 'number: 4111'], 110, process.env, 'say'),
+    showWindow(frameText('https://shop.example', 'https://js.pay.example'), { mode: 'say' }), showWindow(cannotPayText('Voucher'), { mode: 'say' }), noticeWindow('Batcave: test', 'shown')]);
+  check('the proposal, frame and "cannot pay" windows say what the Mac\'s say, with Save and allow only where a site is named; the notice is on the screen', proposeText(GOT).yes === 'Save and allow' && proposeText(['-']).yes === 'Save'
+    && proposal.startsWith('An agent asked Batcave to save this, and to let your agents use it on this website:\n\n    https://bank.example\n\nNothing is saved yet. What would be saved:\n\n    Name: Acme account\n    Whose: Acme Supplies\n    Category: Bank account\n\nThe labels and values below are the agent\'s words, not Batcave\'s.\n\n    account number: 001234567890\n    IFSC: ABCD0123456\n\nThe agent says it took these from (the agent\'s words, not Batcave\'s): a WhatsApp message\n\nCheck every number here against what you were sent, digit by digit.')
+    && /Check every number here, digit by digit, before you save it\.\n\nSave keeps it in Batcave/.test(own) && /The agent did not say where it took these from\./.test(own)
+    && frame.includes('    https://shop.example\n\nalso into boxes that belong to this other address') && cannot.includes('    Voucher\n\nAfter that, Batcave no longer stops') && noticeShown === 'True', `${proposal.slice(0, 60)} | notice: ${noticeShown}`);
 
   // batcave uninstall, once Windows' part removed Batcave (stood in for: it needs an administrator): what Batcave kept in
   // the owner's home goes; the owner's own notes for their agents (notes.md) stay, byte for byte.

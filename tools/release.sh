@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds a Batcave release and publishes it. Installs take it from GitHub, checked against the checksum in its manifest
-# (Batcave trusts the GitHub account that publishes it: SECURITY.md).
+# (Batcave trusts the GitHub account that publishes it).
 #   tools/release.sh 0.1.0 --notes "what changed"     the real thing: uploaded to GitHub Releases from a clean, pushed main. The
 #                                                     notes also go into the manifest, and `batcave update`
 #                                                     shows them as "What's new": plain words, for the people who use it.
@@ -47,7 +47,7 @@ mkdir -p "$B/pkg/gateway" "$B/pkg/cli" "$B/pkg/setup" "$B/pkg/skill"
 MAC_TARGET=arm64-apple-macos26.0
 swiftc -O -target "$MAC_TARGET" "$SRC/gateway/batcavekey.swift" -o "$B/pkg/gateway/batcavekey"
 swiftc -O -target "$MAC_TARGET" "$SRC/cli/chrome-setup.swift" -o "$B/pkg/cli/chrome-setup"
-cp "$SRC"/gateway/*.mjs "$B/pkg/gateway/"; cp "$SRC"/cli/*.mjs "$B/pkg/cli/"
+cp "$SRC"/gateway/*.mjs "$SRC"/gateway/*.json "$B/pkg/gateway/"; cp "$SRC"/cli/*.mjs "$B/pkg/cli/"
 cp "$SRC/setup/apply.sh" "$SRC/setup/batcave-root.sh" "$SRC"/setup/*.mjs "$B/pkg/setup/"; cp "$SRC/skill/SKILL.md" "$B/pkg/skill/"
 cp -R "$SRC/setup/win" "$B/pkg/setup/win"   # Windows: the service host, compiled at install by Windows' own C# compiler
 cp "$SRC/LICENSE" "$B/pkg/"; cp -R "$SRC/addon" "$B/pkg/addon"

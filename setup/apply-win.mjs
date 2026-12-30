@@ -6,7 +6,7 @@
 //   node apply-win.mjs repair | uninstall --yes | updates on|off [--instance <name>]
 // An elevated owner command can import apply, update, repair, uninstall and updates instead.
 //
-// Releases come from GitHub, and Batcave trusts the GitHub account that publishes them (SECURITY.md). Nothing changes
+// Releases come from GitHub, and Batcave trusts the GitHub account that publishes them. Nothing changes
 // unless the tarball matches the manifest's checksum, the version is newer (the same only with --repair), Node.js matches its pinned checksum and carries the OpenJS Foundation's signature, and Chrome for
 // Testing matches its pinned checksum. If the new gateway doesn't answer with every login still there, the old version
 // is put back.
@@ -176,7 +176,7 @@ export function checkRelease(dir) {
   return { manifest: m, tarball };
 }
 
-export const REQUIRED = ['gateway/server.mjs', 'gateway/batcavekey-win.mjs', 'gateway/service-win.mjs', 'gateway/pipes-win.mjs', 'gateway/door.mjs',
+export const REQUIRED = ['gateway/server.mjs', 'gateway/batcavekey-win.mjs', 'gateway/service-win.mjs', 'gateway/pipes-win.mjs', 'gateway/door.mjs', 'gateway/categories.json', 'gateway/payment-frames.json',
   'cli/batcave.mjs', 'cli/batcave-admin.mjs', 'cli/owner-win.mjs', 'setup/apply-win.mjs', 'setup/batcave-root.mjs', 'setup/hello-win.mjs', 'setup/allow-win.mjs', 'setup/win/BatcaveService.cs', 'skill/SKILL.md', 'addon/manifest.json'];
 
 // ------------------------------------------------------------------------------------------------ Windows itself

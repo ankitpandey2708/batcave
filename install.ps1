@@ -18,7 +18,7 @@
 & {
 $ErrorActionPreference = 'Stop'
 # Releases come from this repository's GitHub releases, over HTTPS: the download must match the checksum in the
-# release's manifest. Batcave trusts the GitHub account that publishes them (SECURITY.md).
+# release's manifest. Batcave trusts the GitHub account that publishes them.
 
 function Say([string]$m) { Write-Host "  $m" }
 $Dry = $env:BATCAVE_DRYRUN -eq '1'

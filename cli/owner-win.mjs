@@ -158,3 +158,25 @@ function writeDoc(doc) {
     p.stdin.end(JSON.stringify(doc));
   });
 }
+
+// Before Windows' administrator prompt, when an agent started an owner command, Batcave itself tells the owner what is
+// coming: a small window in Batcave's name and in Batcave's own words (the gateway made them; nothing an agent passes in),
+// gone by itself after three seconds, and then the prompt (on a Mac, the same before the fingerprint: cli/batcave.mjs
+// warnOwner). A courtesy, not a guard: any program of the owner's account could show such a window. The administrator
+// prompt and Batcave's window after it are the guard. When it can't be shown, the prompt comes all the same.
+// Shown for real only by the installed Batcave; in a test copy only a stand-in (BATCAVE_NOTICE_TEST) is run, with the
+// arguments the Mac's gets ('-e', its script, the words), so no test can put one on the owner's screen.
+export async function warnOwner(app, text) {
+  const said = String(text).slice(0, 300), t0 = Date.now();
+  const real = !!app && !testCopy(app) && resolve(app).toLowerCase() === join(systemFolders().programFiles, 'Batcave').toLowerCase();
+  const fake = !real && process.env.BATCAVE_NOTICE_TEST && testCopy(app) ? process.env.BATCAVE_NOTICE_TEST : '';
+  if (!real && !fake) return;
+  let ok;
+  if (real) ok = !['failed'].includes(await (await import('../setup/allow-win.mjs')).noticeWindow(said));
+  else {
+    const [bin, ...pre] = /\.m?js$/i.test(fake) ? [process.execPath, fake] : [fake];
+    ok = spawnSync(bin, [...pre, '-e', 'notice', said], { stdio: 'ignore', timeout: 6000, windowsHide: true }).status === 0;
+  }
+  const left = (real ? 3000 : Number(process.env.BATCAVE_NOTICE_WAIT_TEST) || 0) - (Date.now() - t0);
+  if (ok && left > 0) await new Promise(r => setTimeout(r, left));
+}

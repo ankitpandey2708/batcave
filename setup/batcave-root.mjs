@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Batcave's owner commands on Windows, run as administrator: the Windows side of setup/batcave-root.sh. `batcave add | how |
-// 2fa | codes | share | browser | docs | import | list | remove | unlock | update | updates on|off | repair | uninstall`
+// 2fa | codes | share | browser | docs | items | categories | frames | import | list | remove | unlock | update | updates on|off | repair | uninstall`
 // start it through Windows' administrator prompt (cli/owner-win.mjs), and then, where the PC has Windows Hello, it asks
 // for the owner's face, finger or PIN before anything else (setup/hello-win.mjs). Installed in %ProgramFiles%\Batcave\setup,
 // which only administrators can change.
@@ -139,8 +139,8 @@ async function hello(what) {
 
 // --- The commands -----------------------------------------------------------------------------------------------------
 const cmd = args[0] || '', rest = args.slice(1);
-const OWNER = ['add', 'how', '2fa', 'codes', 'share', 'browser', 'docs', 'import', 'list', 'remove', 'unlock', 'update', 'updates', 'repair', 'uninstall'];
-if (!OWNER.includes(cmd)) await fail('owner commands: add, how, 2fa, codes, share, browser, docs, import, list, remove, unlock, update, updates on|off, repair, uninstall');
+const OWNER = ['add', 'how', '2fa', 'codes', 'share', 'browser', 'docs', 'categories', 'frames', 'import', 'list', 'remove', 'unlock', 'update', 'updates', 'repair', 'uninstall'];
+if (!OWNER.includes(cmd)) await fail('owner commands: add, how, 2fa, codes, share, browser, docs, categories, frames, import, list, remove, unlock, update, updates on|off, repair, uninstall');
 const background = cmd === 'update' && rest[0] === '--background';
 if (TEST || process.stdin.isTTY) process.stdout.write(`Batcave, as administrator: batcave ${clean(args.slice(0, 3).join(' ')).slice(0, 200)}${args.length > 3 ? ' ...' : ''}\n`);
 if (!background) await hello(`batcave ${clean([cmd, ...rest.slice(0, 2)].join(' ')).slice(0, 120)}`);
@@ -205,7 +205,37 @@ switch (cmd) {
   case 'browser': if (!(rest.length === 1 || (rest.length === 2 && rest[1] === 'off'))) await fail('usage: batcave browser <debugging port, or chrome> [off]'); await end((await admin(['browser', ...rest])).code);
   case 'remove': if (rest.length !== 2) await fail('usage: batcave remove https://site.example you@example.com'); await end((await admin(['remove', ...rest])).code);
   case 'docs': await docs(rest);
+  case 'frames': {   // frames add|remove <https://frame> <https://shop|->: a payment company's form frame Batcave may type into in the owner's Chrome, on one shop
+    if (!(rest.length === 3 && ['add', 'remove'].includes(rest[0]))) await fail('usage: batcave frames add https://pay.example --on https://shop.example   (or: remove https://pay.example)');
+    if (rest[0] === 'add') {
+      // An agent may have handed the owner this line, with an address a page chose. So after the administrator prompt
+      // Batcave itself shows them the shop and the frame's address, as they will be saved, and waits for their Allow.
+      const c = await admin(['frames', 'add-check', rest[1], rest[2]], '', true);
+      if (c.code) { err(c.err); await end(2); }
+      const saved = c.out.replace(/\n$/, '');
+      if (saved !== 'known') {
+        const [shop, frame] = saved.split('\n'), said = await window('frame', [shop, frame]);
+        if (said === "Don't allow") await fail('Don\'t allow was pressed in Batcave\'s window. Nothing was added.', 3);
+        if (said !== 'Allow') await fail('Batcave\'s window got no Allow. Nothing was added.', 4);
+      }
+    }
+    await end((await admin(['frames', ...rest])).code);
+  }
+  case 'categories': {   // categories add <pays|cannot|-> <name> <field>... | remove <name>
+    if (!(rest.length >= 2 && (rest[0] === 'remove' || rest.length >= 3))) await fail('usage: batcave categories add "<name>" <field>... [--pays | --cannot-pay]   (or: remove "<name>")');
+    if (rest[0] === 'add' && rest[1] === 'cannot') {
+      // Saying that a category cannot pay takes a guard off (the stop before paying, the short time in the owner's Chrome),
+      // and a program with a console of its own can type this line. So after the administrator prompt Batcave itself
+      // shows the owner the category by name and waits for their Allow.
+      const said = await window('cannot', [ascii(rest[2])]);
+      if (said === "Don't allow") await fail('Don\'t allow was pressed in Batcave\'s window. Nothing was changed.', 3);
+      if (said !== 'Allow') await fail('Batcave\'s window got no Allow. Nothing was changed.', 4);
+    }
+    await end((await admin(['categories', ...rest])).code);
+  }
   case 'import': {   // import <the file Chrome exported> [--all]: read here, sorted by cli/import-csv.mjs, straight down a pipe
+    // (Chrome's cards and addresses stay out on Windows: Chrome keeps them under its app-bound encryption. cli/batcave.mjs says so.)
+    if (['cards', 'addresses'].includes(rest[0])) await fail(`on Windows, Chrome keeps the ${rest[0]} it saved under its own app-bound encryption, and Batcave never goes past it. Nothing changed.`);
     const file = rest[0], all = rest.includes('--all');
     if (!file || file.startsWith('--') || rest.length > 2 || (rest.length === 2 && !all)) await fail('usage: batcave import <the file Chrome exported> [--all]');
     await end(await importFile(file, all));
@@ -248,6 +278,37 @@ function importFile(file, all) {
 // owner, and come over the relay; an opened document goes back over it, to be written and opened as the owner.
 async function docs([action, ...a]) {
   switch (action) {
+    case 'new': {   // docs new <name> <whose|me> <until|-> <category> <new|replace>: batcave items add --category, at the owner's terminal; files over the relay
+      if (a.length !== 5) await fail('usage: batcave items add "Main card" --category Card [files] [--for <company>] [--until YYYY-MM-DD] [--replace]');
+      const [name, whose, until, kind] = a, mode = a[4] === 'replace' ? 'replace' : 'new';   // a name that is there is replaced only with --replace; the batcave refuses it otherwise
+      send({ want: 'files' }); const m = await answer();
+      if (!m || !Array.isArray(m.files)) await fail('no files came through, so nothing was saved');
+      const r = await admin(['docs', 'add', name, whose, until, kind, mode], '\n' + JSON.stringify({ files: m.files }) + '\n');
+      if (r.code) await end(r.code);
+      await end(await fillFields(name, whose));
+    }
+    case 'set': {   // docs set <whose|-> <name> [field]: one field of an item, or every field of it that has nothing saved yet
+      if (!(a.length === 2 || a.length === 3)) await fail('usage: batcave items set "Main card" [field] [--for <company>]');
+      await end(await fillFields(a[1], a[0], a[2]));
+    }
+    case 'propose': {   // docs propose <id>: what an agent proposed (batcave items add ... --owner-asked), shown to the owner whole before anything is saved
+      if (a.length !== 1) await fail('usage: batcave items add "<name>" --category <category> --owner-asked   (an agent\'s; the details come on its standard input)');
+      // Started by an agent, as an allow can be. So after the administrator prompt Batcave itself shows the owner
+      // everything that would be saved, every value in full (the one place a value is shown, on their own screen: they
+      // have to be able to compare it with what they were sent), and nothing is kept unless they press Save.
+      ASKED = true;
+      const c = await admin(['docs', 'propose-check', a[0]], '', true);
+      if (c.code) { err(c.err); await end(2); }
+      const drop = () => admin(['docs', 'propose-drop', a[0]], '', true);
+      const [left, ...got] = c.out.replace(/\n$/, '').split('\n');
+      if (!/^\d+$/.test(left || '')) { await drop(); await fail('the batcave gave no proposal to show. Nothing was saved.', 4); }
+      const said = await window('propose', got, Number(left));
+      if (said === 'Save' || said === 'Save and allow') await end((await admin(['docs', 'propose', a[0]])).code);
+      await drop();
+      if (said === "Don't save") await fail('Don\'t save was pressed in Batcave\'s window. Nothing was saved.', 3);
+      if (said === 'timed out') await fail('Batcave\'s window got no answer in time. Nothing was saved.', 4);
+      await fail('Batcave\'s window could not be shown. Nothing was saved.', 4);
+    }
     case 'add': {   // docs add <name> <whose|me> <until|-> <ask for the number: 0|1>
       if (a.length < 4) await fail('usage: batcave docs add "PAN card" <file> [more files] [--for <company>] [--until YYYY-MM-DD] [--number] [--replace]');
       const [name, whose, until, ask] = a;
@@ -306,24 +367,69 @@ async function docs([action, ...a]) {
       if (!(a.length === 3 && a[2] === 'off')) {
         const c = await admin(['docs', 'allow-check', ...a], '', true);
         if (c.code) { err(c.err); await end(2); }   // a name the batcave doesn't have ends it here
-        const [site, ...names] = c.out.replace(/\n$/, '').split('\n');
-        const said = await window(site, names);
+        const [site, kind, ...names] = c.out.replace(/\n$/, '').split('\n');   // the site, Batcave's word about it (pays, shared, plain), then each item
+        const said = await window('allow', [site, kind, ...names]);
         if (said === "Don't allow") await fail('Don\'t allow was pressed in Batcave\'s window. Nothing was allowed.', 3);
         if (said === 'timed out') await fail('Batcave\'s window got no answer in two minutes. Nothing was allowed.', 4);
         if (said !== 'Allow') await fail('Batcave\'s window could not be shown. Nothing was allowed.', 4);
       }
       await end((await admin(['docs', 'allow', ...a])).code);
     }
-    default: await fail('usage: batcave docs add | open | number | remove | allow');
+    default: await fail('usage: batcave docs add | open | number | remove | allow, or batcave items add | set | open | remove | allow');
   }
 }
 
-// The allow window (setup/allow-win.mjs). In tests a stand-in answers (BATCAVE_WINDOW_TEST: Allow, Don't allow, timed out,
-// fail), and what the window was given is written to BATCAVE_WINDOW_SHOWN, one a line: the site, then each document.
-async function window(site, names) {
+// Batcave's own windows (setup/allow-win.mjs): which (allow, propose, frame, cannot), and what it shows, as the gateway gave
+// it. In tests a stand-in answers (BATCAVE_WINDOW_TEST: the button's name, timed out, or fail), and what the window was given
+// is written to BATCAVE_WINDOW_SHOWN, one a line.
+async function window(which, lines, seconds = 120) {
   if (TEST && process.env.BATCAVE_WINDOW_TEST) {
-    if (process.env.BATCAVE_WINDOW_SHOWN) writeFileSync(process.env.BATCAVE_WINDOW_SHOWN, [site, ...names].join('\n') + '\n');
+    if (process.env.BATCAVE_WINDOW_SHOWN) writeFileSync(process.env.BATCAVE_WINDOW_SHOWN, lines.join('\n') + '\n');
     return process.env.BATCAVE_WINDOW_TEST === 'fail' ? 'failed' : process.env.BATCAVE_WINDOW_TEST;
   }
-  return (await import('./allow-win.mjs')).ownerSays(site, names, CLEAN);
+  const w = await import('./allow-win.mjs');
+  if (which === 'allow') return w.ownerSays(lines[0], lines[1], lines.slice(2), CLEAN);
+  if (which === 'propose') return w.ownerSaves(lines, seconds, CLEAN);
+  if (which === 'frame') return w.showWindow(w.frameText(lines[0], lines[1]), { env: CLEAN });
+  return w.showWindow(w.cannotPayText(lines[0]), { env: CLEAN });
+}
+
+// One field of an item, asked of the owner in this window: what kind it is (text, number, date, month), hidden or not. A
+// hidden field is typed twice and nothing shows what was typed; any other is typed once and shown, since an address typed
+// blind is a wrong address. '' : skipped; null: two tries of a hidden one differ.
+async function askField(label, type, hidden, item) {
+  const hint = type === 'date' ? 'as DD-MM-YYYY; ' : type === 'month' ? 'as MM/YY; ' : '', bare = t => String(t).replace(/[\x00-\x1f\x7f]/g, '');
+  if (hidden) {
+    const v = bare(await typed(`${ascii(label)} of ${ascii(item)} (not shown; ${hint}Enter to skip): `, true));
+    if (!v) return '';
+    if (v === bare(await typed('Once more, to be sure: ', true))) return v;
+    process.stdout.write('Those two were not the same. Again.\n'); return null;
+  }
+  return bare(await typed(`${ascii(label)} of ${ascii(item)} (${hint}Enter to skip): `));
+}
+// Goes through an item's fields and saves what is typed (batcave-root.sh fill_fields). field: one field's name, or nothing
+// for every field that has nothing saved yet. The batcave itself finds a named field. A value it refuses is said, and asked
+// for again. A field added at the agents' door is marked as such where it is asked for, and with no field named it is not
+// asked for at all: an agent can add a field called anything ("ATM PIN") to any category, and this prompt speaks in
+// Batcave's voice. Those are named at the end. Gives back the exit code.
+async function fillFields(name, whose, field) {
+  const list = await admin(['docs', 'fields', name, whose, ...(field ? [field] : [])], '', true);
+  if (list.code) { err(list.err); return list.code; }
+  let asked = 0; const theirs = [];
+  for (const row of list.out.split('\n').filter(Boolean)) {
+    const [fname, ftype, fhidden, fsaved, fagent] = row.split('\t');
+    let label = fname;
+    if (!field) { if (fsaved !== '0') continue; if (fagent === '1') { theirs.push(fname); continue; } }
+    else if (fagent === '1') label = `${fname} (added by an agent, not by you)`;
+    asked++;
+    for (;;) {
+      let v; while ((v = await askField(label, ftype, fhidden === '1', name)) === null);
+      if (!v) break;
+      const r = await admin(['docs', 'set', name, whose, fname], v); v = '';
+      if (!r.code) break;
+    }
+  }
+  if (!asked && !theirs.length) say(`Every field of ${ascii(name)} has something saved. To change one: batcave items set "<its name>" "<the field>"`);
+  if (theirs.length) say(`Not asked for: ${ascii(theirs.join(', '))}. An agent added ${theirs.length === 1 ? 'that field' : 'those fields'} to the category, not you. If you want one: batcave items set "<its name>" "<the field>"`);
+  return 0;
 }
